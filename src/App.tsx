@@ -1,0 +1,1157 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { MotionConfig, motion, AnimatePresence } from 'motion/react';
+import { Download, ShieldCheck, Share2 } from 'lucide-react';
+import { auth, googleProvider } from './firebase';
+import { apiFetch } from './lib/api';
+import {
+  appendMessageAndTouchThread,
+  createSharedThreadSnapshot,
+  createThreadWithFirstMessage,
+  deletePromptTemplate,
+  deleteThreadAndMessages,
+  getSharedThreadSnapshot,
+  revokeSharedThreadSnapshot,
+  savePromptTemplate,
+  subscribeMessages,
+  subscribePrompts,
+  subscribeThreads,
+  updatePreferredModel,
+  updatePromptTemplate,
+  updateThreadFields,
+  upsertUserProfile,
+} from './services/firestoreService';
+import {
+  AttachmentPreview,
+  ChatMessage,
+  ChatThread,
+  createSafeId,
+  ModelId,
+  PromptTemplate,
+  QuotaStatus,
+  ResponseStyle,
+  SharedThreadSnapshot,
+  ThinkingMode,
+  WorkspaceTab,
+} from './types/ai';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { TopNav } from './components/TopNav';
+import { Sidebar } from './components/Sidebar';
+import { PromptComposer } from './components/PromptComposer';
+import { MessageList } from './components/MessageList';
+import { LibraryView, ModelsView, ReasoningLabView } from './components/WorkspaceViews';
+import { ShareModal } from './components/ShareModal';
+import { SharedThreadView } from './components/SharedThreadView';
+
+function buildThreadTitle(prompt: string): string {
+  const singleLine = prompt.replace(/\s+/g, ' ').trim();
+  if (singleLine.length <= 56) return singleLine || 'New conversation';
+  return `${singleLine.slice(0, 53)}...`;
+}
+
+function WorkspaceApp() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
+
+  // Firestore-backed state (when signed in)
+  const [cloudThreads, setCloudThreads] = useState<ChatThread[]>([]);
+  const [cloudMessages, setCloudMessages] = useState<ChatMessage[]>([]);
+  const [cloudPrompts, setCloudPrompts] = useState<PromptTemplate[]>([]);
+
+  // Guest-session fallback state (when signed out)
+  const [guestThreads, setGuestThreads] = useState<ChatThread[]>([]);
+  const [guestMessagesMap, setGuestMessagesMap] = useState<Record<string, ChatMessage[]>>({});
+
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [input, setInput] = useState('');
+  const [thinkingMode, setThinkingMode] = useState<ThinkingMode>('standard');
+  const [responseStyle, setResponseStyle] = useState<ResponseStyle>('direct');
+  const [preferredModel, setPreferredModel] = useState<string>('auto');
+  const [systemPrompt, setSystemPrompt] = useState('');
+  const [attachment, setAttachment] = useState<AttachmentPreview | null>(null);
+
+  // Authoritative server quota state & Telegram-managed site notices
+  const [quota, setQuota] = useState<QuotaStatus | null>(null);
+  const [dismissedAnnouncement, setDismissedAnnouncement] = useState('');
+
+  // Streaming state
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [streamingThought, setStreamingThought] = useState('');
+  const [streamError, setStreamError] = useState<{ message: string; status?: number } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Public Shareable Thread View (?share=<shareId>)
+  const [viewShareId, setViewShareId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('share');
+  });
+  const [sharedSnapshot, setSharedSnapshot] = useState<SharedThreadSnapshot | null>(null);
+  const [sharedLoading, setSharedLoading] = useState(false);
+  const [sharedViewError, setSharedViewError] = useState<string | null>(null);
+
+  // Share Modal state
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareGenerating, setShareGenerating] = useState(false);
+  const [activeShareId, setActiveShareId] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareCache, setShareCache] = useState<Record<string, string>>({});
+
+  const threads = user ? cloudThreads : guestThreads;
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [threads, activeThreadId]
+  );
+
+  const activeMessages = useMemo(() => {
+    if (!activeThreadId) return [];
+    if (user) return cloudMessages;
+    return guestMessagesMap[activeThreadId] ?? [];
+  }, [user, activeThreadId, cloudMessages, guestMessagesMap]);
+
+  const refreshQuota = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/quota');
+      if (res.ok) {
+        const data = (await res.json()) as QuotaStatus;
+        setQuota(data);
+      }
+    } catch {
+      // Non-fatal; backend enforces quota authoritatively on submit
+    }
+  }, []);
+
+  // Sync browser back/forward navigation with ?share= query param
+  useEffect(() => {
+    const onPopState = () => {
+      setViewShareId(new URLSearchParams(window.location.search).get('share'));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Load public shared thread snapshot when viewing ?share=<shareId>
+  useEffect(() => {
+    if (!viewShareId) {
+      setSharedSnapshot(null);
+      setSharedViewError(null);
+      return;
+    }
+    let cancelled = false;
+    setSharedLoading(true);
+    setSharedViewError(null);
+    getSharedThreadSnapshot(viewShareId)
+      .then((snap) => {
+        if (cancelled) return;
+        setSharedSnapshot(snap);
+        if (!snap) {
+          setSharedViewError('This shared conversation does not exist or has been revoked.');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSharedViewError('Unable to load shared conversation right now.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSharedLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewShareId]);
+
+  // Auth listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthLoading(false);
+      if (nextUser) {
+        setAuthError(null);
+        try {
+          await upsertUserProfile(nextUser);
+        } catch (err) {
+          console.error('Failed to sync profile:', err);
+        }
+      } else {
+        setCloudThreads([]);
+        setCloudMessages([]);
+        setCloudPrompts([]);
+      }
+      void refreshQuota();
+    });
+    return () => unsubscribe();
+  }, [refreshQuota]);
+
+  // Firestore threads & prompts listeners
+  useEffect(() => {
+    if (!user) return;
+    const unsubThreads = subscribeThreads(
+      user.uid,
+      (items) => setCloudThreads(items),
+      (err) => setStreamError({ message: err.message })
+    );
+    const unsubPrompts = subscribePrompts(
+      user.uid,
+      (items) => setCloudPrompts(items),
+      (err) => setStreamError({ message: err.message })
+    );
+    return () => {
+      unsubThreads();
+      unsubPrompts();
+    };
+  }, [user]);
+
+  // Firestore messages listener for selected thread
+  useEffect(() => {
+    if (!user || !activeThreadId) {
+      setCloudMessages([]);
+      return;
+    }
+    const unsubMessages = subscribeMessages(
+      user.uid,
+      activeThreadId,
+      (items) => setCloudMessages(items),
+      (err) => setStreamError({ message: err.message })
+    );
+    return () => unsubMessages();
+  }, [user, activeThreadId]);
+
+  // Sync composer mode & system prompt when switching threads
+  useEffect(() => {
+    if (activeThread) {
+      setThinkingMode(activeThread.thinkingMode);
+      setSystemPrompt(activeThread.systemPrompt);
+    }
+  }, [activeThread?.id]);
+
+  // Auto-scroll chat viewport on new messages or chunks
+  useEffect(() => {
+    if (activeTab === 'chat' && (activeMessages.length > 0 || isStreaming)) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeMessages.length, streamingText, streamingThought, isStreaming, activeTab]);
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Sign-in could not be completed.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthError(msg);
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setActiveThreadId(null);
+      setStreamError(null);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
+    }
+  };
+
+  const handleNewChat = () => {
+    if (isStreaming) {
+      abortRef.current?.abort();
+    }
+    setActiveThreadId(null);
+    setStreamError(null);
+    setStreamingText('');
+    setStreamingThought('');
+    setAttachment(null);
+    setActiveTab('chat');
+  };
+
+  const handleSelectThread = (threadId: string) => {
+    if (isStreaming) {
+      abortRef.current?.abort();
+    }
+    setActiveThreadId(threadId);
+    setStreamError(null);
+    setActiveTab('chat');
+  };
+
+  const handleThinkingModeChange = async (nextMode: ThinkingMode) => {
+    setThinkingMode(nextMode);
+    const model: ModelId = nextMode === 'high' ? 'Future Fuck Deep' : 'Future Fuck Auto';
+    if (user) {
+      void updatePreferredModel(user.uid, model).catch(() => {});
+      if (activeThreadId) {
+        void updateThreadFields(user.uid, activeThreadId, {
+          model,
+          thinkingMode: nextMode,
+        }).catch(() => {});
+      }
+    } else if (activeThreadId) {
+      setGuestThreads((prev) =>
+        prev.map((t) =>
+          t.id === activeThreadId
+            ? { ...t, model, thinkingMode: nextMode, updatedAtMs: Date.now() }
+            : t
+        )
+      );
+    }
+  };
+
+  const handleSystemPromptChange = (nextPrompt: string) => {
+    setSystemPrompt(nextPrompt);
+    if (activeThreadId) {
+      if (user) {
+        void updateThreadFields(user.uid, activeThreadId, { systemPrompt: nextPrompt }).catch(
+          () => {}
+        );
+      } else {
+        setGuestThreads((prev) =>
+          prev.map((t) =>
+            t.id === activeThreadId ? { ...t, systemPrompt: nextPrompt } : t
+          )
+        );
+      }
+    }
+  };
+
+  const handleRenameThread = async (threadId: string, newTitle: string) => {
+    if (user) {
+      await updateThreadFields(user.uid, threadId, { title: newTitle });
+    } else {
+      setGuestThreads((prev) =>
+        prev.map((t) => (t.id === threadId ? { ...t, title: newTitle } : t))
+      );
+    }
+  };
+
+  const handleTogglePinThread = async (threadId: string, nextPinned: boolean) => {
+    if (user) {
+      await updateThreadFields(user.uid, threadId, { isPinned: nextPinned });
+    } else {
+      setGuestThreads((prev) =>
+        prev.map((t) => (t.id === threadId ? { ...t, isPinned: nextPinned } : t))
+      );
+    }
+  };
+
+  const handleDeleteThread = async (threadId: string) => {
+    if (activeThreadId === threadId) {
+      setActiveThreadId(null);
+    }
+    if (user) {
+      await deleteThreadAndMessages(user.uid, threadId);
+    } else {
+      setGuestThreads((prev) => prev.filter((t) => t.id !== threadId));
+      setGuestMessagesMap((prev) => {
+        const copy = { ...prev };
+        delete copy[threadId];
+        return copy;
+      });
+    }
+  };
+
+  const executeGeneration = async (
+    promptContent: string,
+    modeOverride?: ThinkingMode,
+    systemOverride?: string,
+    skipAddingUserMessage = false
+  ) => {
+    const cleanPrompt = promptContent.trim();
+    if (!cleanPrompt || isStreaming) return;
+    if (quota?.maintenance) {
+      setStreamError({
+        status: 503,
+        message: quota.maintenanceMessage || 'Maintenance mode is active. Please check back shortly.',
+      });
+      return;
+    }
+    if (quota && quota.remaining <= 0) {
+      setStreamError({
+        status: 429,
+        message: `Daily limit of ${quota.limit} Q&A reached. Your quota resets at 00:00 UTC.`,
+      });
+      return;
+    }
+
+    const effectiveMode = modeOverride ?? thinkingMode;
+    const defaultRouteLabel: ModelId =
+      effectiveMode === 'high' ? 'Future Fuck Deep' : 'Future Fuck Auto';
+    const effectiveSystem = systemOverride ?? systemPrompt;
+    const currentAttachment = attachment;
+
+    setStreamError(null);
+    setStreamingText('');
+    setStreamingThought('');
+    setIsStreaming(true);
+
+    let targetThreadId = activeThreadId;
+    let currentHistory = activeMessages;
+    let nextCount = currentHistory.length;
+
+    const userMsgId = createSafeId('msg');
+    const nowMs = Date.now();
+    const userMessage: ChatMessage = {
+      id: userMsgId,
+      ownerId: user?.uid ?? 'guest',
+      threadId: targetThreadId || '',
+      role: 'user',
+      content: cleanPrompt,
+      thinkingContent: '',
+      model: defaultRouteLabel,
+      thinkingLevel: effectiveMode === 'high' ? 'HIGH' : 'DEFAULT',
+      hasAttachment: Boolean(currentAttachment),
+      createdAtMs: nowMs,
+    };
+
+    try {
+      if (!skipAddingUserMessage) {
+        if (!targetThreadId) {
+          targetThreadId = createSafeId('thr');
+          userMessage.threadId = targetThreadId;
+          const newThread: ChatThread = {
+            id: targetThreadId,
+            ownerId: user?.uid ?? 'guest',
+            title: buildThreadTitle(cleanPrompt),
+            model: defaultRouteLabel,
+            thinkingMode: effectiveMode,
+            systemPrompt: effectiveSystem,
+            messageCount: 1,
+            isPinned: false,
+            createdAtMs: nowMs,
+            updatedAtMs: nowMs,
+          };
+
+          setActiveThreadId(targetThreadId);
+          currentHistory = [userMessage];
+          nextCount = 1;
+
+          if (user) {
+            await createThreadWithFirstMessage(user.uid, newThread, userMessage);
+          } else {
+            setGuestThreads((prev) => [newThread, ...prev]);
+            setGuestMessagesMap((prev) => ({
+              ...prev,
+              [targetThreadId!]: [userMessage],
+            }));
+          }
+        } else {
+          userMessage.threadId = targetThreadId;
+          nextCount = currentHistory.length + 1;
+          currentHistory = [...currentHistory, userMessage];
+
+          if (user) {
+            await appendMessageAndTouchThread(user.uid, targetThreadId, userMessage, nextCount, {
+              model: defaultRouteLabel,
+              thinkingMode: effectiveMode,
+            });
+          } else {
+            setGuestMessagesMap((prev) => ({
+              ...prev,
+              [targetThreadId!]: [...(prev[targetThreadId!] ?? []), userMessage],
+            }));
+            setGuestThreads((prev) =>
+              prev.map((t) =>
+                t.id === targetThreadId
+                  ? {
+                      ...t,
+                      messageCount: nextCount,
+                      model: defaultRouteLabel,
+                      thinkingMode: effectiveMode,
+                      updatedAtMs: Date.now(),
+                    }
+                  : t
+              )
+            );
+          }
+        }
+        setInput('');
+        setAttachment(null);
+      }
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      const response = await apiFetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          thinkingMode: effectiveMode,
+          preferredModel,
+          responseStyle,
+          systemPrompt: effectiveSystem,
+          attachment: currentAttachment
+            ? {
+                mimeType: currentAttachment.mimeType,
+                data: currentAttachment.base64Data,
+              }
+            : null,
+          messages: currentHistory.map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+        }),
+      });
+
+      if (!response.ok || !response.body) {
+        let errorMessage = `Server returned ${response.status}`;
+        try {
+          const jsonErr = (await response.json()) as { error?: string };
+          if (jsonErr?.error) errorMessage = jsonErr.error;
+        } catch {
+          const errText = await response.text().catch(() => '');
+          if (errText) errorMessage = errText;
+        }
+        setStreamError({ status: response.status, message: errorMessage });
+        void refreshQuota();
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accText = '';
+      let accThought = '';
+      let routedModel = defaultRouteLabel;
+      let streamFailure: { message: string; status?: number } | null = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n\n');
+        buffer = lines.pop() ?? '';
+
+        for (const chunk of lines) {
+          const dataLine = chunk
+            .split('\n')
+            .find((l) => l.startsWith('data: '));
+          if (!dataLine) continue;
+          const jsonStr = dataLine.slice(6).trim();
+          if (!jsonStr) continue;
+
+          try {
+            const evt = JSON.parse(jsonStr) as {
+              type: string;
+              text?: string;
+              model?: string;
+              remainingQuota?: number;
+              message?: string;
+              status?: number;
+            };
+            if (evt.type === 'meta') {
+              if (evt.model) {
+                routedModel = evt.model;
+              }
+              if (typeof evt.remainingQuota === 'number') {
+                setQuota((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        remaining: evt.remainingQuota!,
+                        used: prev.limit - evt.remainingQuota!,
+                      }
+                    : prev
+                );
+              }
+            } else if (evt.type === 'thought' && evt.text) {
+              accThought += evt.text;
+              setStreamingThought(accThought);
+            } else if (evt.type === 'text' && evt.text) {
+              accText += evt.text;
+              setStreamingText(accText);
+            } else if (evt.type === 'done') {
+              if (evt.model) routedModel = evt.model;
+            } else if (evt.type === 'error') {
+              streamFailure = {
+                message: evt.message || 'Model error occurred.',
+                status: evt.status,
+              };
+            }
+          } catch {
+            // Ignore malformed partial JSON frame
+          }
+        }
+      }
+
+      if (streamFailure) {
+        setStreamError(streamFailure);
+      }
+
+      if (accText.trim().length > 0 && targetThreadId) {
+        const assistantMsg: ChatMessage = {
+          id: createSafeId('msg'),
+          ownerId: user?.uid ?? 'guest',
+          threadId: targetThreadId,
+          role: 'assistant',
+          content: accText,
+          thinkingContent: accThought,
+          model: routedModel,
+          thinkingLevel: effectiveMode === 'high' ? 'HIGH' : 'DEFAULT',
+          hasAttachment: false,
+          createdAtMs: Date.now(),
+        };
+
+        const finalCount = nextCount + 1;
+        if (user) {
+          await appendMessageAndTouchThread(
+            user.uid,
+            targetThreadId,
+            assistantMsg,
+            finalCount
+          );
+        } else {
+          setGuestMessagesMap((prev) => ({
+            ...prev,
+            [targetThreadId!]: [...(prev[targetThreadId!] ?? []), assistantMsg],
+          }));
+          setGuestThreads((prev) =>
+            prev.map((t) =>
+              t.id === targetThreadId
+                ? { ...t, messageCount: finalCount, updatedAtMs: Date.now() }
+                : t
+            )
+          );
+        }
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        // User stopped generation intentionally
+      } else {
+        setStreamError({
+          message: err instanceof Error ? err.message : 'Unable to reach AI service.',
+        });
+      }
+    } finally {
+      abortRef.current = null;
+      setIsStreaming(false);
+      setStreamingText('');
+      setStreamingThought('');
+      void refreshQuota();
+    }
+  };
+
+  const handleStopStreaming = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleRetryInStandard = () => {
+    const lastUserMessage = [...activeMessages].reverse().find((m) => m.role === 'user');
+    if (!lastUserMessage) return;
+    setThinkingMode('standard');
+    void executeGeneration(lastUserMessage.content, 'standard', systemPrompt, true);
+  };
+
+  const handleLaunchFromView = (payload: {
+    promptText: string;
+    thinkingMode: ThinkingMode;
+    systemPrompt?: string;
+  }) => {
+    setActiveThreadId(null);
+    setStreamError(null);
+    setThinkingMode(payload.thinkingMode);
+    if (typeof payload.systemPrompt === 'string') {
+      setSystemPrompt(payload.systemPrompt);
+    }
+    setInput(payload.promptText);
+    setActiveTab('chat');
+  };
+
+  const handleExportMarkdown = () => {
+    if (!activeThread || activeMessages.length === 0) return;
+    const lines: string[] = [`# ${activeThread.title}`, ''];
+    for (const m of activeMessages) {
+      lines.push(
+        `## ${m.role === 'user' ? 'User' : `Assistant (${m.model})`}`
+      );
+      if (m.thinkingContent) {
+        lines.push('<details><summary>Reasoning trace</summary>\n');
+        lines.push(m.thinkingContent);
+        lines.push('\n</details>\n');
+      }
+      lines.push(m.content, '');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeThread.title.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleOpenShare = async () => {
+    if (!activeThread || activeMessages.length === 0) return;
+    setShareModalOpen(true);
+    setShareError(null);
+
+    if (!user) {
+      setActiveShareId(null);
+      return;
+    }
+
+    const cacheKey = `${activeThread.id}:${activeMessages.length}`;
+    const existingShareId = shareCache[cacheKey];
+    if (existingShareId) {
+      setActiveShareId(existingShareId);
+      return;
+    }
+
+    setShareGenerating(true);
+    try {
+      const newShareId = await createSharedThreadSnapshot(user.uid, activeThread, activeMessages);
+      setActiveShareId(newShareId);
+      setShareCache((prev) => ({ ...prev, [cacheKey]: newShareId }));
+    } catch (err) {
+      setShareError(
+        err instanceof Error ? err.message : 'Could not publish shareable link. Please retry.'
+      );
+    } finally {
+      setShareGenerating(false);
+    }
+  };
+
+  const handleRevokeShare = async () => {
+    if (!user || !activeShareId || !activeThread) return;
+    try {
+      await revokeSharedThreadSnapshot(user.uid, activeShareId);
+      const cacheKey = `${activeThread.id}:${activeMessages.length}`;
+      setShareCache((prev) => {
+        const next = { ...prev };
+        delete next[cacheKey];
+        return next;
+      });
+      setActiveShareId(null);
+      setShareModalOpen(false);
+    } catch (err) {
+      setShareError(
+        err instanceof Error ? err.message : 'Failed to revoke shared link.'
+      );
+    }
+  };
+
+  const handlePreviewShare = () => {
+    if (!activeShareId) return;
+    setShareModalOpen(false);
+    const url = new URL(window.location.href);
+    url.searchParams.set('share', activeShareId);
+    window.history.pushState({}, '', url.toString());
+    setViewShareId(activeShareId);
+  };
+
+  const handleExitShareView = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('share');
+    window.history.pushState({}, '', url.toString());
+    setViewShareId(null);
+  };
+
+  const shareUrl =
+    activeShareId && typeof window !== 'undefined'
+      ? `${window.location.origin}/?share=${encodeURIComponent(activeShareId)}`
+      : '';
+
+  const showHeroEmptyState = activeTab === 'chat' && activeMessages.length === 0 && !isStreaming;
+
+  if (viewShareId) {
+    return (
+      <SharedThreadView
+        shareId={viewShareId}
+        snapshot={sharedSnapshot}
+        loading={sharedLoading}
+        error={sharedViewError}
+        onExitShare={handleExitShareView}
+      />
+    );
+  }
+
+  return (
+    <div className="h-screen w-full bg-black text-white flex flex-col overflow-hidden">
+      <TopNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+        user={user}
+        authLoading={authLoading}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+      />
+
+      <AnimatePresence>
+        {authError && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16 }}
+            className="px-6 py-2.5 bg-red-950/50 border-b border-red-500/30 flex items-center justify-between text-[13px] text-red-200"
+          >
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={() => setAuthError(null)}
+              className="underline hover:text-white cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {quota?.maintenance && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16 }}
+            className="px-6 py-2.5 bg-amber-950/40 border-b border-amber-500/30 text-center text-[13px] text-amber-200"
+          >
+            {quota.maintenanceMessage || 'Scheduled maintenance in progress.'}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {!quota?.maintenance &&
+          quota?.announcement &&
+          quota.announcement !== dismissedAnnouncement && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.18 }}
+              className="px-6 py-2 bg-[#1989CE]/15 border-b border-[#1989CE]/30 flex items-center justify-between gap-4 text-[13px] text-[#E6E6E6]"
+            >
+              <span className="truncate">{quota.announcement}</span>
+              <button
+                type="button"
+                onClick={() => setDismissedAnnouncement(quota.announcement || '')}
+                className="text-[#9CA3AF] hover:text-white text-[12px] shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </motion.div>
+          )}
+      </AnimatePresence>
+
+      <div className="flex-1 flex min-h-0 relative">
+        <Sidebar
+          open={sidebarOpen}
+          onCloseMobile={() => {
+            if (window.innerWidth < 1024) setSidebarOpen(false);
+          }}
+          threads={threads}
+          activeThreadId={activeThreadId}
+          onSelectThread={handleSelectThread}
+          onNewChat={handleNewChat}
+          onRenameThread={handleRenameThread}
+          onTogglePinThread={handleTogglePinThread}
+          onDeleteThread={handleDeleteThread}
+          user={user}
+          onSignIn={handleSignIn}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+        />
+
+        {/* Main Viewport */}
+        <main className="flex-1 min-w-0 flex flex-col relative overflow-hidden bg-black">
+          <AnimatePresence mode="wait">
+            {activeTab === 'reasoning' && (
+              <motion.div
+                key="tab-reasoning"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18 }}
+                className="flex-1 overflow-y-auto"
+              >
+                <ReasoningLabView onLaunchPrompt={handleLaunchFromView} />
+              </motion.div>
+            )}
+
+            {activeTab === 'models' && (
+              <motion.div
+                key="tab-models"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18 }}
+                className="flex-1 overflow-y-auto"
+              >
+                <ModelsView
+                  activeMode={thinkingMode}
+                  preferredModel={preferredModel}
+                  onSelectModeAndChat={(mode) => {
+                    setPreferredModel('auto');
+                    void handleThinkingModeChange(mode);
+                    setActiveTab('chat');
+                  }}
+                  onSelectSpecificModel={(modelId, tier) => {
+                    setPreferredModel(modelId);
+                    if (tier === 'reasoning') {
+                      void handleThinkingModeChange('high');
+                    } else {
+                      void handleThinkingModeChange('standard');
+                    }
+                    setActiveTab('chat');
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {activeTab === 'library' && (
+              <motion.div
+                key="tab-library"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18 }}
+                className="flex-1 overflow-y-auto"
+              >
+                <LibraryView
+                  user={user}
+                  prompts={cloudPrompts}
+                  onSignIn={handleSignIn}
+                  onSavePrompt={async (prompt, isEdit) => {
+                    if (!user) return;
+                    if (isEdit) {
+                      await updatePromptTemplate(user.uid, prompt.id, prompt);
+                    } else {
+                      await savePromptTemplate(user.uid, prompt);
+                    }
+                  }}
+                  onDeletePrompt={async (promptId) => {
+                    if (!user) return;
+                    await deletePromptTemplate(user.uid, promptId);
+                  }}
+                  onLaunchPrompt={handleLaunchFromView}
+                />
+              </motion.div>
+            )}
+
+            {activeTab === 'chat' && (
+              <motion.div
+                key="tab-chat"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="flex-1 min-h-0 flex flex-col"
+              >
+                {showHeroEmptyState ? (
+                  <div className="flex-1 overflow-y-auto relative">
+                    {/* Subtle animated grid & atmospheric aurora backdrop */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-[480px] hero-grid-surface"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 -top-12 h-[420px] animate-aurora bg-[radial-gradient(ellipse_55%_50%_at_50%_15%,rgba(25,137,206,0.20),rgba(96,165,250,0.06)_50%,transparent_100%)]"
+                    />
+
+                    <div className="relative max-w-[840px] mx-auto px-5 sm:px-8 pt-14 pb-16 min-h-full flex flex-col justify-center">
+                      <motion.div
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+                        className="text-center space-y-3 mb-9"
+                      >
+                        <h1 className="text-[32px] sm:text-[36px] leading-[1.11] font-normal text-white text-balance">
+                          Ask anything. Free &amp; uncensored.
+                        </h1>
+                        <p className="text-[16px] text-[#9CA3AF] max-w-xl mx-auto leading-relaxed">
+                          Pure open-source uncensored AI for deep code architecture, prompt
+                          engineering, and unfiltered reasoning.
+                        </p>
+                      </motion.div>
+
+                      <motion.div
+                        initial={{ opacity: 0, y: 16 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.38, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                      >
+                        <PromptComposer
+                          input={input}
+                          onChangeInput={setInput}
+                          onSubmit={() => void executeGeneration(input)}
+                          onStop={handleStopStreaming}
+                          isStreaming={isStreaming}
+                          thinkingMode={thinkingMode}
+                          onChangeThinkingMode={(m) => void handleThinkingModeChange(m)}
+                          responseStyle={responseStyle}
+                          onChangeResponseStyle={setResponseStyle}
+                          preferredModel={preferredModel}
+                          onResetPreferredModel={() => setPreferredModel('auto')}
+                          systemPrompt={systemPrompt}
+                          onChangeSystemPrompt={handleSystemPromptChange}
+                          attachment={attachment}
+                          onChangeAttachment={setAttachment}
+                          quota={quota}
+                          heroLayout
+                        />
+                      </motion.div>
+
+                      {!user && (
+                        <motion.div
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: 0.35, delay: 0.16 }}
+                          className="mt-8 flex items-center justify-center gap-2 text-[12px] text-[#9CA3AF]"
+                        >
+                          <ShieldCheck className="w-4 h-4 text-[#60A5FA]" />
+                          <span>
+                            Guest session active —{' '}
+                            <button
+                              type="button"
+                              onClick={handleSignIn}
+                              className="text-white underline underline-offset-4 hover:text-[#60A5FA] cursor-pointer"
+                            >
+                              sign in with Google
+                            </button>{' '}
+                            to persist threads in your cloud workspace.
+                          </span>
+                        </motion.div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* Active Thread Sub-header */}
+                    {activeThread && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.18 }}
+                        className="px-6 py-3 border-b border-white/[0.06] flex items-center justify-between gap-4 shrink-0 bg-black/80 backdrop-blur-xs"
+                      >
+                        <div className="min-w-0">
+                          <h1 className="text-[15px] font-medium text-white truncate">
+                            {activeThread.title}
+                          </h1>
+                          <p className="text-[12px] text-[#9CA3AF] truncate">
+                            {thinkingMode === 'high'
+                              ? 'Deep Thinking · Open-source reasoning'
+                              : 'Auto Free · Open-source uncensored'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <motion.button
+                            type="button"
+                            whileHover={{ scale: 1.03 }}
+                            whileTap={{ scale: 0.96 }}
+                            onClick={() => void handleOpenShare()}
+                            disabled={isStreaming || activeMessages.length === 0}
+                            className="h-9 px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-45 text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>Share</span>
+                          </motion.button>
+                          <motion.button
+                            type="button"
+                            whileHover={{ scale: 1.03 }}
+                            whileTap={{ scale: 0.96 }}
+                            onClick={handleExportMarkdown}
+                            className="h-9 px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[12px] font-medium text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Export Markdown</span>
+                          </motion.button>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {/* Scrollable Message Stream */}
+                    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-8">
+                      <div className="max-w-[820px] mx-auto">
+                        <MessageList
+                          messages={activeMessages}
+                          streamingText={streamingText}
+                          streamingThought={streamingThought}
+                          isStreaming={isStreaming}
+                          isDeepThinking={thinkingMode === 'high'}
+                          streamError={streamError}
+                          onRetryStandard={
+                            streamError && thinkingMode === 'high'
+                              ? handleRetryInStandard
+                              : undefined
+                          }
+                          onDismissError={() => setStreamError(null)}
+                        />
+                        <div ref={messagesEndRef} />
+                      </div>
+                    </div>
+
+                    {/* Pinned Composer */}
+                    <div className="px-4 sm:px-6 pb-5 pt-2 bg-gradient-to-t from-black via-black to-transparent shrink-0">
+                      <div className="max-w-[820px] mx-auto">
+                        <PromptComposer
+                          input={input}
+                          onChangeInput={setInput}
+                          onSubmit={() => void executeGeneration(input)}
+                          onStop={handleStopStreaming}
+                          isStreaming={isStreaming}
+                          thinkingMode={thinkingMode}
+                          onChangeThinkingMode={(m) => void handleThinkingModeChange(m)}
+                          responseStyle={responseStyle}
+                          onChangeResponseStyle={setResponseStyle}
+                          preferredModel={preferredModel}
+                          onResetPreferredModel={() => setPreferredModel('auto')}
+                          systemPrompt={systemPrompt}
+                          onChangeSystemPrompt={handleSystemPromptChange}
+                          attachment={attachment}
+                          onChangeAttachment={setAttachment}
+                          quota={quota}
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </main>
+      </div>
+
+      <ShareModal
+        open={shareModalOpen}
+        shareUrl={shareUrl}
+        threadTitle={activeThread?.title || 'Conversation'}
+        isSignedIn={Boolean(user)}
+        isGenerating={shareGenerating}
+        error={shareError}
+        onClose={() => setShareModalOpen(false)}
+        onSignIn={() => {
+          setShareModalOpen(false);
+          void handleSignIn();
+        }}
+        onRevoke={handleRevokeShare}
+        onOpenPreview={handlePreviewShare}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <WorkspaceApp />
+      </MotionConfig>
+    </ErrorBoundary>
+  );
+}

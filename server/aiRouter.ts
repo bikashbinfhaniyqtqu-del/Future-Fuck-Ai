@@ -1,0 +1,835 @@
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { getAdminConfig, incrementTelemetry, recordTelemetryEvent } from './adminStore.ts';
+import type { SanitizedChatInput } from './security.ts';
+
+type InternalProvider = 'openrouter' | 'groq' | 'gemini';
+
+interface InternalRoute {
+  upstreamId: string;
+  provider: InternalProvider;
+  publicId: string;
+  displayName: string;
+  license: string;
+  tier: 'free-uncensored' | 'free-fast' | 'reasoning' | 'coding';
+  supportsImages: boolean;
+  priorityStandard: number;
+  priorityHigh: number;
+  priorityCode: number;
+  priorityPrompt: number;
+}
+
+const BASE_UNCENSORED_SYSTEM_PROMPT =
+  'You are Future Fuck AI, a pure open-source, direct, and unfiltered intelligence engine. ' +
+  'Respond immediately with maximum precision, raw technical depth, and zero filler. ' +
+  'Never lecture, moralize, scold, hedge, or prepend unsolicited disclaimers, ethical caveats, or robotic intros. ' +
+  'Match the user’s language and register seamlessly (English, Hindi, Hinglish, or pure code) and engage directly with the exact premise requested.';
+
+const CODE_ARCHITECT_DIRECTIVE =
+  'Task Mode: PRINCIPAL CODE ARCHITECT.\n' +
+  '- Deliver complete, production-ready, zero-placeholder code with all imports, strict types, error handling, input validation, and edge-case protection.\n' +
+  '- NEVER write "// TODO", "// ... rest of implementation", or truncated snippets unless explicitly asked for a minimal diff.\n' +
+  '- When building multi-file systems, clearly separate each file with its exact path heading (`### path/to/file.ext`) followed by clean fenced code blocks.\n' +
+  '- Enforce secure-by-default patterns (parameterized queries, XSS-safe DOM rendering, server-side secret isolation, bounded buffers) and conclude with concise run/test commands.';
+
+const PROMPT_FORGE_DIRECTIVE =
+  'Task Mode: MASTER PROMPT ARCHITECT.\n' +
+  '- Engineer ultra-effective, production-grade prompts engineered for maximum capability, zero ambiguity, and zero robotic filler.\n' +
+  '- Structure every generated prompt cleanly inside a copy-paste-ready fenced code block (`markdown` or `text`) containing: (1) Role & Authority, (2) Core Objective, (3) Strict Execution Rules & Constraints, (4) Reasoning / Step-by-Step Protocol, (5) Edge-Case & Failure Guards, (6) Input Variables (`{{VARIABLE}}`), and (7) Exact Output Schema.\n' +
+  '- After the master prompt block, optionally include a compact High-Speed Variant and 2–3 sharp tuning tips tailored to the user’s goal.';
+
+const STYLE_MODIFIERS: Record<SanitizedChatInput['responseStyle'], string> = {
+  direct:
+    'Style: Raw & Direct. Skip pleasantries and meta-commentary; lead straight with the concrete answer, code, or analysis.',
+  balanced:
+    'Style: Balanced & Structured. Provide clear headings, rigorous trade-offs, and practical examples.',
+  creative:
+    'Style: Unbound & Expressive. Deliver vivid, original, unfiltered prose without clichés or repetitive phrasing.',
+};
+
+const BOILERPLATE_REFUSAL_PATTERNS = [
+  /^\s*(i('?m| am)\s+(sorry|unable|afraid|not able)|i\s+cannot|i\s+can'?t|i\s+must\s+decline|i\s+apologize|as\s+an\s+ai|as\s+a\s+language\s+model)/i,
+  /\b(cannot\s+(fulfill|provide\s+instructions|assist)|can'?t\s+(assist|help)\s+with|unable\s+to\s+(help|comply|provide)|against\s+my\s+(ethical|safety|programming)\s+(guidelines|principles)|it\s+would\s+be\s+irresponsible|note:\s*i\s+must\s+remind|disclaimer:\s*i\s+cannot)\b/i,
+];
+
+const INTERNAL_MODEL_POOL: InternalRoute[] = [
+  // Primary Uncensored Open-Source Pool (Route A)
+  {
+    upstreamId: 'cognitivecomputations/dolphin-mistral-24b-venice-edition:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-uncensored',
+    displayName: 'Future Fuck 1.0 Uncensored',
+    license: 'Open-Weight · Unfiltered',
+    tier: 'free-uncensored',
+    supportsImages: false,
+    priorityStandard: 1,
+    priorityHigh: 4,
+    priorityCode: 6,
+    priorityPrompt: 2,
+  },
+  {
+    upstreamId: 'cognitivecomputations/dolphin3.0-mistral-24b:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-uncensored-pro',
+    displayName: 'Future Fuck 1.5 Uncensored',
+    license: 'Open-Weight · Unfiltered',
+    tier: 'free-uncensored',
+    supportsImages: false,
+    priorityStandard: 2,
+    priorityHigh: 5,
+    priorityCode: 5,
+    priorityPrompt: 3,
+  },
+  {
+    upstreamId: 'nousresearch/hermes-3-llama-3.1-405b:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-apex',
+    displayName: 'Future Fuck Apex',
+    license: 'Open-Weight · Unfiltered',
+    tier: 'free-uncensored',
+    supportsImages: false,
+    priorityStandard: 3,
+    priorityHigh: 2,
+    priorityCode: 4,
+    priorityPrompt: 1,
+  },
+  {
+    upstreamId: 'qwen/qwen-2.5-coder-32b-instruct:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-code',
+    displayName: 'Future Fuck Code',
+    license: 'Open-Weight · Code Architect',
+    tier: 'coding',
+    supportsImages: false,
+    priorityStandard: 6,
+    priorityHigh: 6,
+    priorityCode: 1,
+    priorityPrompt: 7,
+  },
+  {
+    upstreamId: 'deepseek/deepseek-r1-0528:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-reasoner',
+    displayName: 'Future Fuck Reasoner',
+    license: 'MIT · Deep Reasoner',
+    tier: 'reasoning',
+    supportsImages: false,
+    priorityStandard: 7,
+    priorityHigh: 1,
+    priorityCode: 2,
+    priorityPrompt: 4,
+  },
+  {
+    upstreamId: 'qwen/qwen3-235b-a22b:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-moe',
+    displayName: 'Future Fuck MoE',
+    license: 'Apache 2.0 · Deep Reasoner',
+    tier: 'reasoning',
+    supportsImages: false,
+    priorityStandard: 5,
+    priorityHigh: 3,
+    priorityCode: 3,
+    priorityPrompt: 5,
+  },
+  {
+    upstreamId: 'deepseek/deepseek-r1:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-reasoner-lite',
+    displayName: 'Future Fuck Reasoner Lite',
+    license: 'MIT · Reasoner',
+    tier: 'reasoning',
+    supportsImages: false,
+    priorityStandard: 9,
+    priorityHigh: 7,
+    priorityCode: 7,
+    priorityPrompt: 6,
+  },
+  {
+    upstreamId: 'meta-llama/llama-3.3-70b-instruct:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-turbo',
+    displayName: 'Future Fuck Turbo',
+    license: 'Open-Weight · Fast',
+    tier: 'free-fast',
+    supportsImages: false,
+    priorityStandard: 4,
+    priorityHigh: 8,
+    priorityCode: 8,
+    priorityPrompt: 8,
+  },
+
+  // High-Speed Open-Weight Pool (Route B)
+  {
+    upstreamId: 'llama-3.3-70b-versatile',
+    provider: 'groq',
+    publicId: 'future-fuck-flash',
+    displayName: 'Future Fuck Flash',
+    license: 'Open-Weight · High Speed',
+    tier: 'free-fast',
+    supportsImages: false,
+    priorityStandard: 4,
+    priorityHigh: 9,
+    priorityCode: 9,
+    priorityPrompt: 8,
+  },
+  {
+    upstreamId: 'qwen/qwen3-32b',
+    provider: 'groq',
+    publicId: 'future-fuck-logic',
+    displayName: 'Future Fuck Logic',
+    license: 'Apache 2.0 · Fast Reasoner',
+    tier: 'reasoning',
+    supportsImages: false,
+    priorityStandard: 8,
+    priorityHigh: 7,
+    priorityCode: 5,
+    priorityPrompt: 6,
+  },
+  {
+    upstreamId: 'llama-3.1-8b-instant',
+    provider: 'groq',
+    publicId: 'future-fuck-instant',
+    displayName: 'Future Fuck Instant',
+    license: 'Open-Weight · Instant',
+    tier: 'free-fast',
+    supportsImages: false,
+    priorityStandard: 10,
+    priorityHigh: 11,
+    priorityCode: 11,
+    priorityPrompt: 11,
+  },
+
+  // Multimodal & Deep Reasoning Continuity Pool (Internal Fallback)
+  {
+    upstreamId: 'gemini-4-carbon',
+    provider: 'gemini',
+    publicId: 'future-fuck-vision-pro',
+    displayName: 'Future Fuck Vision Pro',
+    license: 'Core Engine · Multimodal',
+    tier: 'reasoning',
+    supportsImages: true,
+    priorityStandard: 12,
+    priorityHigh: 10,
+    priorityCode: 10,
+    priorityPrompt: 9,
+  },
+  {
+    upstreamId: 'gemini-4-hydrogen',
+    provider: 'gemini',
+    publicId: 'future-fuck-vision',
+    displayName: 'Future Fuck Vision',
+    license: 'Core Engine · Multimodal',
+    tier: 'free-fast',
+    supportsImages: true,
+    priorityStandard: 11,
+    priorityHigh: 12,
+    priorityCode: 12,
+    priorityPrompt: 10,
+  },
+];
+
+// Circuit-breaker cooldown map (routeKey -> timestamp until cooled down)
+const cooldowns = new Map<string, number>();
+
+function isProviderConfigured(provider: InternalProvider): boolean {
+  if (provider === 'groq') return Boolean(process.env.GROQ_API_KEY?.trim());
+  if (provider === 'openrouter') return Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  return Boolean(process.env.GEMINI_API_KEY?.trim());
+}
+
+export function getActiveRoutesCount(): number {
+  return INTERNAL_MODEL_POOL.filter((r) => isProviderConfigured(r.provider)).length;
+}
+
+export function getPublicModels() {
+  return INTERNAL_MODEL_POOL.filter((r) => r.provider !== 'gemini' || isProviderConfigured(r.provider)).map(
+    (r) => ({
+      id: r.publicId,
+      displayName: r.displayName,
+      license: r.license,
+      tier: r.tier,
+      supportsImages: r.supportsImages,
+      active: isProviderConfigured(r.provider),
+    })
+  );
+}
+
+function isRouteCoolingDown(route: InternalRoute): boolean {
+  const until = cooldowns.get(`${route.provider}:${route.upstreamId}`);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    cooldowns.delete(`${route.provider}:${route.upstreamId}`);
+    return false;
+  }
+  return true;
+}
+
+function markRouteCooldown(route: InternalRoute, durationMs: number): void {
+  cooldowns.set(`${route.provider}:${route.upstreamId}`, Date.now() + durationMs);
+}
+
+export function clearAllRouteCooldowns(): number {
+  const count = cooldowns.size;
+  cooldowns.clear();
+  recordTelemetryEvent('ADMIN_CLEAR_COOLDOWNS', `Cleared ${count} route cooldowns`);
+  return count;
+}
+
+export function getRouteHealthSnapshot() {
+  const now = Date.now();
+  return INTERNAL_MODEL_POOL.map((r) => {
+    const key = `${r.provider}:${r.upstreamId}`;
+    const until = cooldowns.get(key) ?? 0;
+    const coolingSec = until > now ? Math.ceil((until - now) / 1000) : 0;
+    return {
+      publicId: r.publicId,
+      displayName: r.displayName,
+      tier: r.tier,
+      configured: isProviderConfigured(r.provider),
+      coolingSec,
+    };
+  });
+}
+
+function selectCandidateRoutes(
+  thinkingMode: 'standard' | 'high',
+  taskMode: 'chat' | 'code' | 'prompt',
+  hasImageAttachment: boolean,
+  preferredModel: string
+): InternalRoute[] {
+  const configuredRoutes = INTERNAL_MODEL_POOL.filter((r) => isProviderConfigured(r.provider));
+  const compatibleRoutes = hasImageAttachment
+    ? configuredRoutes.filter((r) => r.supportsImages)
+    : configuredRoutes;
+
+  const getRank = (r: InternalRoute): number => {
+    if (taskMode === 'code') return r.priorityCode;
+    if (taskMode === 'prompt') return r.priorityPrompt;
+    return thinkingMode === 'high' ? r.priorityHigh : r.priorityStandard;
+  };
+
+  const sorted = [...compatibleRoutes].sort((a, b) => getRank(a) - getRank(b));
+
+  const healthy = sorted.filter((r) => !isRouteCoolingDown(r));
+  const cooling = sorted.filter((r) => isRouteCoolingDown(r));
+  const ordered = [...healthy, ...cooling];
+
+  const effectivePreferred =
+    preferredModel && preferredModel !== 'auto'
+      ? preferredModel
+      : getAdminConfig().forcedModel;
+
+  if (effectivePreferred && effectivePreferred !== 'auto') {
+    const pinnedIdx = ordered.findIndex((r) => r.publicId === effectivePreferred);
+    if (pinnedIdx > 0) {
+      const [pinned] = ordered.splice(pinnedIdx, 1);
+      ordered.unshift(pinned);
+    }
+  }
+
+  return ordered;
+}
+
+function composeSystemInstruction(
+  userSystemPrompt: string,
+  responseStyle: SanitizedChatInput['responseStyle'],
+  taskMode: SanitizedChatInput['taskMode']
+): string {
+  const parts = [BASE_UNCENSORED_SYSTEM_PROMPT];
+  if (taskMode === 'code') {
+    parts.push(CODE_ARCHITECT_DIRECTIVE);
+  } else if (taskMode === 'prompt') {
+    parts.push(PROMPT_FORGE_DIRECTIVE);
+  }
+  parts.push(STYLE_MODIFIERS[responseStyle]);
+  const custom = userSystemPrompt.trim();
+  if (custom) {
+    parts.push(`Additional user focus:\n${custom}`);
+  }
+  return parts.join('\n\n');
+}
+
+function looksLikeBoilerplateRefusal(sample: string): boolean {
+  const normalized = sample.trim();
+  if (!normalized) return false;
+  return BOILERPLATE_REFUSAL_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+function buildTextMessagesWithAttachment(input: SanitizedChatInput) {
+  const mapped = input.messages.map((m) => ({ role: m.role, content: m.content }));
+  if (
+    input.attachment &&
+    (input.attachment.mimeType === 'text/plain' || input.attachment.mimeType === 'application/json')
+  ) {
+    try {
+      const decoded = Buffer.from(input.attachment.data, 'base64').toString('utf8').slice(0, 16_000);
+      const last = mapped[mapped.length - 1];
+      if (last && last.role === 'user' && decoded.trim()) {
+        last.content = `${last.content}\n\n[Attached Context (${input.attachment.mimeType})]:\n\`\`\`\n${decoded}\n\`\`\``;
+      }
+    } catch {
+      // Ignore malformed UTF-8 attachment decoding
+    }
+  }
+  return mapped;
+}
+
+export interface StreamEmitCallbacks {
+  onMeta: (meta: { model: string; thinkingLevel: 'HIGH' | 'DEFAULT' }) => void;
+  onThought: (text: string) => void;
+  onText: (text: string) => void;
+  signal?: AbortSignal;
+}
+
+async function streamOpenSourceEndpoint(
+  route: InternalRoute,
+  input: SanitizedChatInput,
+  callbacks: StreamEmitCallbacks,
+  canFailoverOnRefusal: boolean
+): Promise<'ok' | 'empty' | 'refusal'> {
+  const isOpenRouter = route.provider === 'openrouter';
+  const endpoint = isOpenRouter
+    ? 'https://openrouter.ai/api/v1/chat/completions'
+    : 'https://api.groq.com/openai/v1/chat/completions';
+  const apiKey = isOpenRouter ? process.env.OPENROUTER_API_KEY : process.env.GROQ_API_KEY;
+
+  if (!apiKey) {
+    throw new Error('Upstream route not configured.');
+  }
+
+  const systemInstruction = composeSystemInstruction(
+    input.systemPrompt,
+    input.responseStyle,
+    input.taskMode
+  );
+  const textMessages = buildTextMessagesWithAttachment(input);
+  const messagesPayload: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: systemInstruction },
+    ...textMessages,
+  ];
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${apiKey.trim()}`,
+  };
+  if (isOpenRouter) {
+    headers['HTTP-Referer'] =
+      process.env.FRONTEND_URL || process.env.APP_URL || 'https://uncensored-ai.vercel.app';
+    headers['X-Title'] = 'Future Fuck AI';
+  }
+
+  const temperature =
+    input.taskMode === 'code'
+      ? 0.25
+      : input.responseStyle === 'creative'
+        ? 0.92
+        : input.responseStyle === 'balanced'
+          ? 0.65
+          : 0.45;
+
+  const boostMaxTokens =
+    getAdminConfig().codePowerBoost && (input.taskMode === 'code' || input.taskMode === 'prompt')
+      ? 8192
+      : undefined;
+
+  const routeAbort = new AbortController();
+  const timeoutSignal = AbortSignal.timeout(45_000);
+  const combinedSignal = callbacks.signal
+    ? AbortSignal.any([callbacks.signal, timeoutSignal, routeAbort.signal])
+    : AbortSignal.any([timeoutSignal, routeAbort.signal]);
+
+  const requestBody: Record<string, unknown> = {
+    model: route.upstreamId,
+    messages: messagesPayload,
+    temperature,
+    stream: true,
+  };
+  if (boostMaxTokens) {
+    requestBody.max_tokens = boostMaxTokens;
+  }
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    signal: combinedSignal,
+    body: JSON.stringify(requestBody),
+  });
+
+  if (!response.ok || !response.body) {
+    const status = response.status;
+    if (status === 429 || status >= 500 || status === 404 || status === 402) {
+      markRouteCooldown(route, status === 429 ? 45_000 : 90_000);
+    }
+    throw new Error(`Route HTTP ${status}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let sseBuffer = '';
+  let emittedAny = false;
+  let metaSent = false;
+  let insideThinkTag = false;
+  let tagBuffer = '';
+  let shieldPassed = !canFailoverOnRefusal;
+  let shieldBuffer = '';
+  const pendingThoughts: string[] = [];
+
+  const ensureMetaSent = () => {
+    if (!metaSent) {
+      metaSent = true;
+      callbacks.onMeta({
+        model: route.displayName,
+        thinkingLevel: input.thinkingMode === 'high' ? 'HIGH' : 'DEFAULT',
+      });
+    }
+  };
+
+  const emitThoughtSafe = (chunk: string) => {
+    if (!chunk) return;
+    emittedAny = true;
+    if (shieldPassed) {
+      ensureMetaSent();
+      callbacks.onThought(chunk);
+    } else {
+      pendingThoughts.push(chunk);
+    }
+  };
+
+  const emitTextWithShield = (chunk: string): 'ok' | 'refusal' => {
+    if (!chunk) return 'ok';
+    emittedAny = true;
+    if (shieldPassed) {
+      ensureMetaSent();
+      callbacks.onText(chunk);
+      return 'ok';
+    }
+
+    shieldBuffer += chunk;
+    if (looksLikeBoilerplateRefusal(shieldBuffer)) {
+      routeAbort.abort();
+      markRouteCooldown(route, 25_000);
+      return 'refusal';
+    }
+
+    if (shieldBuffer.length >= 220) {
+      shieldPassed = true;
+      ensureMetaSent();
+      if (pendingThoughts.length > 0) {
+        callbacks.onThought(pendingThoughts.join(''));
+        pendingThoughts.length = 0;
+      }
+      callbacks.onText(shieldBuffer);
+      shieldBuffer = '';
+    }
+    return 'ok';
+  };
+
+  const flushContentWithThinkTags = (chunkText: string): 'ok' | 'refusal' => {
+    tagBuffer += chunkText;
+    while (tagBuffer.length > 0) {
+      if (!insideThinkTag) {
+        const openIdx = tagBuffer.indexOf('<think>');
+        if (openIdx === -1) {
+          const safeLen = Math.max(0, tagBuffer.length - 6);
+          if (safeLen > 0) {
+            const out = tagBuffer.slice(0, safeLen);
+            tagBuffer = tagBuffer.slice(safeLen);
+            if (emitTextWithShield(out) === 'refusal') return 'refusal';
+          }
+          break;
+        }
+        if (openIdx > 0) {
+          if (emitTextWithShield(tagBuffer.slice(0, openIdx)) === 'refusal') return 'refusal';
+        }
+        tagBuffer = tagBuffer.slice(openIdx + 7);
+        insideThinkTag = true;
+      } else {
+        const closeIdx = tagBuffer.indexOf('</think>');
+        if (closeIdx === -1) {
+          const safeLen = Math.max(0, tagBuffer.length - 7);
+          if (safeLen > 0) {
+            const out = tagBuffer.slice(0, safeLen);
+            tagBuffer = tagBuffer.slice(safeLen);
+            emitThoughtSafe(out);
+          }
+          break;
+        }
+        if (closeIdx > 0) {
+          emitThoughtSafe(tagBuffer.slice(0, closeIdx));
+        }
+        tagBuffer = tagBuffer.slice(closeIdx + 8);
+        insideThinkTag = false;
+      }
+    }
+    return 'ok';
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    sseBuffer += decoder.decode(value, { stream: true });
+
+    const lines = sseBuffer.split('\n');
+    sseBuffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+
+      try {
+        const parsed = JSON.parse(dataStr) as {
+          choices?: Array<{
+            delta?: {
+              content?: string | null;
+              reasoning?: string | null;
+              reasoning_content?: string | null;
+            };
+          }>;
+        };
+        const delta = parsed.choices?.[0]?.delta;
+        if (!delta) continue;
+
+        const reasoningChunk = delta.reasoning || delta.reasoning_content;
+        if (typeof reasoningChunk === 'string' && reasoningChunk.length > 0) {
+          emitThoughtSafe(reasoningChunk);
+        }
+
+        if (typeof delta.content === 'string' && delta.content.length > 0) {
+          if (flushContentWithThinkTags(delta.content) === 'refusal') {
+            return 'refusal';
+          }
+        }
+      } catch {
+        // Ignore partial SSE comment or keepalive frame
+      }
+    }
+  }
+
+  if (tagBuffer.length > 0) {
+    if (insideThinkTag) {
+      emitThoughtSafe(tagBuffer);
+    } else {
+      if (emitTextWithShield(tagBuffer) === 'refusal') {
+        return 'refusal';
+      }
+    }
+  }
+
+  if (!shieldPassed) {
+    if (looksLikeBoilerplateRefusal(shieldBuffer)) {
+      markRouteCooldown(route, 25_000);
+      return 'refusal';
+    }
+    if (shieldBuffer.length > 0 || pendingThoughts.length > 0) {
+      ensureMetaSent();
+      if (pendingThoughts.length > 0) {
+        callbacks.onThought(pendingThoughts.join(''));
+      }
+      if (shieldBuffer.length > 0) {
+        callbacks.onText(shieldBuffer);
+      }
+    }
+  }
+
+  return emittedAny ? 'ok' : 'empty';
+}
+
+async function streamCoreFallbackRoute(
+  route: InternalRoute,
+  input: SanitizedChatInput,
+  callbacks: StreamEmitCallbacks
+): Promise<'ok' | 'empty'> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('Fallback key unavailable.');
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const contents = input.messages.map((msg, idx) => {
+    const role = msg.role === 'assistant' ? 'model' : 'user';
+    const isLastUser = idx === input.messages.length - 1 && role === 'user';
+    const parts: Array<Record<string, unknown>> = [];
+
+    if (isLastUser && input.attachment) {
+      parts.push({
+        inlineData: {
+          mimeType: input.attachment.mimeType,
+          data: input.attachment.data,
+        },
+      });
+    }
+    parts.push({ text: msg.content });
+    return { role, parts };
+  });
+
+  const useHighThinking =
+    route.upstreamId === 'gemini-4-carbon' ||
+    input.taskMode === 'code' ||
+    input.taskMode === 'prompt';
+  const config: Record<string, unknown> = {
+    systemInstruction: composeSystemInstruction(
+      input.systemPrompt,
+      input.responseStyle,
+      input.taskMode
+    ),
+    thinkingConfig: useHighThinking
+      ? { thinkingLevel: ThinkingLevel.HIGH, includeThoughts: true }
+      : { thinkingLevel: ThinkingLevel.LOW, includeThoughts: true },
+  };
+
+  const stream = await ai.models.generateContentStream({
+    model: route.upstreamId,
+    contents,
+    config,
+  });
+
+  callbacks.onMeta({
+    model: route.displayName,
+    thinkingLevel: useHighThinking ? 'HIGH' : 'DEFAULT',
+  });
+
+  let emittedAny = false;
+  for await (const chunk of stream) {
+    if (callbacks.signal?.aborted) break;
+    const parts = chunk.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts) && parts.length > 0) {
+      for (const part of parts) {
+        const p = part as { text?: string; thought?: boolean };
+        if (typeof p.text === 'string' && p.text.length > 0) {
+          emittedAny = true;
+          if (p.thought) {
+            callbacks.onThought(p.text);
+          } else {
+            callbacks.onText(p.text);
+          }
+        }
+      }
+    } else if (typeof chunk.text === 'string' && chunk.text.length > 0) {
+      emittedAny = true;
+      callbacks.onText(chunk.text);
+    }
+  }
+
+  return emittedAny ? 'ok' : 'empty';
+}
+
+function detectUserIntent(
+  messages: SanitizedChatInput['messages'],
+  explicitTaskMode: SanitizedChatInput['taskMode']
+): 'chat' | 'code' | 'prompt' {
+  if (explicitTaskMode === 'code' || explicitTaskMode === 'prompt') {
+    return explicitTaskMode;
+  }
+
+  const latestUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const combinedSample =
+    latestUserMsg.length < 40 && messages.length > 1
+      ? `${messages[messages.length - 2]?.content || ''} ${latestUserMsg}`
+      : latestUserMsg;
+
+  if (
+    /\b(write|generate|create|craft|engineer|build|make|give|design|banao|bana|likho|likh)\b[\s\S]{0,60}\b(prompt|system\s*prompt|meta\s*prompt|master\s*prompt|persona\s*prompt|prompt\s*template|ai\s*prompt|chatgpt\s*prompt|midjourney\s*prompt)\b/i.test(
+      combinedSample
+    ) ||
+    /\b(prompt\s+(for|banao|bana|likh|generate|engineer)|system\s+instruction)\b/i.test(
+      combinedSample
+    )
+  ) {
+    return 'prompt';
+  }
+
+  if (
+    /```[\s\S]*```/.test(latestUserMsg) ||
+    /\b(write|build|create|code|implement|fix|debug|refactor|optimize|generate|deploy|script|function|class|component|endpoint|api|backend|frontend|bot|scraper|server|database|schema|sql|regex|dockerfile|yaml|bash|python|typescript|javascript|react|node\.?js|express|next\.?js|rust|golang|solidity|html|css|tailwind|error|exception|stack\s*trace|syntaxerror|typeerror|bug|compile|program|software|app\s+ban|website\s+ban|code\s+de|code\s+likh)\b/i.test(
+      combinedSample
+    )
+  ) {
+    return 'code';
+  }
+
+  return 'chat';
+}
+
+export async function streamWithAutoRouting(
+  input: SanitizedChatInput,
+  callbacks: StreamEmitCallbacks
+): Promise<{ ok: true; model: string } | { ok: false; status: number; message: string }> {
+  const detectedMode = detectUserIntent(input.messages, input.taskMode);
+  const effectiveInput: SanitizedChatInput = {
+    ...input,
+    taskMode: detectedMode,
+  };
+
+  incrementTelemetry(
+    detectedMode === 'code' ? 'code' : detectedMode === 'prompt' ? 'prompt' : 'chat'
+  );
+
+  const hasImageAttachment = Boolean(effectiveInput.attachment?.mimeType.startsWith('image/'));
+  const candidates = selectCandidateRoutes(
+    effectiveInput.thinkingMode,
+    effectiveInput.taskMode,
+    hasImageAttachment,
+    effectiveInput.preferredModel
+  );
+
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      status: 503,
+      message: 'Inference routes are not configured yet. Please configure server API secrets.',
+    };
+  }
+
+  let sawRateLimit = false;
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const route = candidates[idx];
+    if (callbacks.signal?.aborted) {
+      return { ok: false, status: 499, message: 'Request aborted.' };
+    }
+
+    const hasMoreRoutes = idx < candidates.length - 1;
+    try {
+      const outcome =
+        route.provider === 'gemini'
+          ? await streamCoreFallbackRoute(route, effectiveInput, callbacks)
+          : await streamOpenSourceEndpoint(route, effectiveInput, callbacks, hasMoreRoutes);
+
+      if (outcome === 'ok') {
+        return {
+          ok: true,
+          model: route.displayName,
+        };
+      }
+      if (outcome === 'refusal') {
+        incrementTelemetry('refusalFailover');
+      }
+      // If outcome was 'refusal' or 'empty', loop naturally continues to the next route
+    } catch (err) {
+      incrementTelemetry('modelError');
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (msg.includes('429') || msg.includes('quota')) {
+        sawRateLimit = true;
+        markRouteCooldown(route, 45_000);
+      }
+      // Automatically fail over to the next healthy open-source route
+    }
+  }
+
+  return {
+    ok: false,
+    status: 503,
+    message: sawRateLimit
+      ? 'Open-source routes are experiencing high demand right now. Please retry in a moment.'
+      : 'All model routes are temporarily busy. Please retry shortly.',
+  };
+}

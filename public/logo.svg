@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="ff-bg" x1="16" y1="8" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141417" />
+      <stop offset="100%" stop-color="#050506" />
+    </linearGradient>
+    <linearGradient id="ff-blue" x1="28" y1="24" x2="104" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D8E7FF" />
+      <stop offset="42%" stop-color="#60A5FA" />
+      <stop offset="100%" stop-color="#1989CE" />
+    </linearGradient>
+    <linearGradient id="ff-edge" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="50%" stop-color="#60A5FA" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer obsidian frame -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#ff-bg)" stroke="url(#ff-edge)" stroke-width="2" />
+
+  <!-- Subtle inner cobalt halo -->
+  <circle cx="64" cy="64" r="38" fill="#1989CE" fill-opacity="0.08" />
+
+  <!-- Interlocking sharp dual-F / unlocked prism glyph -->
+  <path
+    d="M36 34H92L82 48H52V59H78L69 72H52V94H36V34Z"
+    fill="url(#ff-blue)"
+  />
+  <!-- Secondary forward speed blade -->
+  <path
+    d="M66 78H88L77 94H58L66 78Z"
+    fill="#FFFFFF"
+    fill-opacity="0.92"
+  />
+  <!-- Top right unlocked accent spark -->
+  <path
+    d="M89 34H97L91 48H83L89 34Z"
+    fill="#60A5FA"
+  />
+</svg>

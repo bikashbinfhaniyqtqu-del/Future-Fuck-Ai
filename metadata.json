@@ -1,0 +1,6 @@
+{
+  "name": "Uncensored AI",
+  "description": "Open-source uncensored AI workspace with automatic multi-model routing, deep reasoning, and persistent cloud history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

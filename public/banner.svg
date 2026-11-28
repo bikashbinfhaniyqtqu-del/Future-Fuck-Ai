@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" fill="none">
+  <defs>
+    <radialGradient id="b-glow" cx="50%" cy="0%" r="85%">
+      <stop offset="0%" stop-color="#1989CE" stop-opacity="0.28" />
+      <stop offset="55%" stop-color="#60A5FA" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="b-border" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16" />
+      <stop offset="50%" stop-color="#1989CE" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08" />
+    </linearGradient>
+    <linearGradient id="b-glyph" x1="120" y1="88" x2="220" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D8E7FF" />
+      <stop offset="45%" stop-color="#60A5FA" />
+      <stop offset="100%" stop-color="#1989CE" />
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="1196" height="316" rx="28" fill="#040405" stroke="url(#b-border)" stroke-width="2" />
+  <rect x="2" y="2" width="1196" height="316" rx="28" fill="url(#b-glow)" />
+
+  <!-- Subtle architectural grid -->
+  <path d="M0 80H1200M0 160H1200M0 240H1200" stroke="#FFFFFF" stroke-opacity="0.03" />
+  <path d="M300 0V320M600 0V320M900 0V320" stroke="#FFFFFF" stroke-opacity="0.03" />
+
+  <!-- Left Logo Emblem -->
+  <g transform="translate(88, 92)">
+    <rect x="0" y="0" width="136" height="136" rx="32" fill="#0B0B0D" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2" />
+    <circle cx="68" cy="68" r="44" fill="#1989CE" fill-opacity="0.12" />
+    <path d="M36 34H102L90 50H54V63H85L74 78H54V102H36V34Z" fill="url(#b-glyph)" />
+    <path d="M72 84H98L85 102H63L72 84Z" fill="#FFFFFF" fill-opacity="0.94" />
+    <path d="M99 34H108L101 50H92L99 34Z" fill="#60A5FA" />
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="264" y="148" fill="#FFFFFF" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="54" font-weight="600" letter-spacing="-1.2">
+    Future Fuck AI
+  </text>
+  <text x="264" y="192" fill="#9CA3AF" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="400">
+    Unfiltered Open-Source AI · Refusal-Shield Auto-Router · Deep Reasoning Studio
+  </text>
+
+  <!-- Bottom Minimal Tech Badges -->
+  <g transform="translate(264, 218)">
+    <rect x="0" y="0" width="164" height="32" rx="16" fill="#1989CE" fill-opacity="0.18" stroke="#1989CE" stroke-opacity="0.5" />
+    <text x="82" y="21" text-anchor="middle" fill="#60A5FA" font-family="Inter, sans-serif" font-size="13" font-weight="500">Auto Uncensored</text>
+
+    <rect x="178" y="0" width="150" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.12" />
+    <text x="253" y="21" text-anchor="middle" fill="#E6E6E6" font-family="Inter, sans-serif" font-size="13" font-weight="500">Refusal-Shield v2</text>
+
+    <rect x="342" y="0" width="142" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.12" />
+    <text x="413" y="21" text-anchor="middle" fill="#E6E6E6" font-family="Inter, sans-serif" font-size="13" font-weight="500">2 Q&amp;A / Day Guard</text>
+
+    <rect x="498" y="0" width="128" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.12" />
+    <text x="562" y="21" text-anchor="middle" fill="#E6E6E6" font-family="Inter, sans-serif" font-size="13" font-weight="500">MIT Open Source</text>
+  </g>
+</svg>

@@ -1,0 +1,340 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShareId(id) {
+      return id is string && id.size() >= 16 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidModel(model) {
+      return model is string && model.size() >= 1 && model.size() <= 120;
+    }
+
+    function isValidThinkingMode(mode) {
+      return mode in ['standard', 'high'];
+    }
+
+    // Entity validation helpers (no existing() or diff() inside)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'preferredModel', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'preferredModel', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000))
+        && isValidModel(data.preferredModel)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatThread(data, userId, threadId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'model', 'thinkingMode', 'systemPrompt', 'messageCount', 'isPinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'model', 'thinkingMode', 'systemPrompt', 'messageCount', 'isPinned', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == threadId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && isValidModel(data.model)
+        && data.thinkingMode is string
+        && isValidThinkingMode(data.thinkingMode)
+        && data.systemPrompt is string
+        && data.systemPrompt.size() <= 2000
+        && data.messageCount is int
+        && data.messageCount >= 0
+        && data.messageCount <= 500
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId, threadId, messageId) {
+      return data.keys().hasAll(['id', 'ownerId', 'threadId', 'role', 'content', 'thinkingContent', 'model', 'thinkingLevel', 'hasAttachment', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'threadId', 'role', 'content', 'thinkingContent', 'model', 'provider', 'thinkingLevel', 'hasAttachment', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.threadId)
+        && data.threadId == threadId
+        && data.role is string
+        && data.role in ['user', 'assistant']
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 60000
+        && data.thinkingContent is string
+        && data.thinkingContent.size() <= 60000
+        && isValidModel(data.model)
+        && (!('provider' in data) || (data.provider is string && data.provider.size() <= 40))
+        && data.thinkingLevel is string
+        && data.thinkingLevel in ['DEFAULT', 'HIGH']
+        && data.hasAttachment is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPromptTemplate(data, userId, promptId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'category', 'promptText', 'recommendedMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'category', 'promptText', 'recommendedMode', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == promptId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.category is string
+        && data.category in ['General', 'Engineering', 'Research', 'Creative']
+        && data.promptText is string
+        && data.promptText.size() >= 1
+        && data.promptText.size() <= 8000
+        && data.recommendedMode is string
+        && isValidThinkingMode(data.recommendedMode)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedThread(data, shareId) {
+      return data.keys().hasAll(['id', 'ownerId', 'sourceThreadId', 'title', 'model', 'thinkingMode', 'messageCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'sourceThreadId', 'title', 'model', 'thinkingMode', 'messageCount', 'createdAt', 'updatedAt'])
+        && isValidShareId(data.id)
+        && data.id == shareId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.sourceThreadId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && isValidModel(data.model)
+        && data.thinkingMode is string
+        && isValidThinkingMode(data.thinkingMode)
+        && data.messageCount is int
+        && data.messageCount >= 1
+        && data.messageCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedMessage(data, shareId, messageId) {
+      return data.keys().hasAll(['id', 'ownerId', 'shareId', 'orderIndex', 'role', 'content', 'thinkingContent', 'model', 'thinkingLevel', 'hasAttachment', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'shareId', 'orderIndex', 'role', 'content', 'thinkingContent', 'model', 'thinkingLevel', 'hasAttachment', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidShareId(data.shareId)
+        && data.shareId == shareId
+        && data.orderIndex is int
+        && data.orderIndex >= 0
+        && data.orderIndex < 500
+        && data.role is string
+        && data.role in ['user', 'assistant']
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 60000
+        && data.thinkingContent is string
+        && data.thinkingContent.size() <= 60000
+        && isValidModel(data.model)
+        && data.thinkingLevel is string
+        && data.thinkingLevel in ['DEFAULT', 'HIGH']
+        && data.hasAttachment is bool
+        && data.createdAt is timestamp;
+    }
+
+    // Users collection (PII strictly isolated to owner; listing prohibited)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['preferredModel', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // Conversation threads owned by user
+      match /threads/{threadId} {
+        allow get: if isOwner(userId) && isValidId(threadId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(threadId)
+          && isValidChatThread(incoming(), userId, threadId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(threadId)
+          && existing().ownerId == request.auth.uid
+          && isValidChatThread(incoming(), userId, threadId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['model', 'thinkingMode', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['systemPrompt', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'title', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'model', 'thinkingMode', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(threadId) && existing().ownerId == request.auth.uid;
+
+        // Messages subcollection inside thread (Master Gate verified against parent thread)
+        match /messages/{messageId} {
+          allow get: if isOwner(userId)
+            && isValidId(threadId)
+            && isValidId(messageId)
+            && existing().ownerId == request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(userId)/threads/$(threadId))
+            && get(/databases/$(database)/documents/users/$(userId)/threads/$(threadId)).data.ownerId == request.auth.uid;
+
+          allow list: if isOwner(userId)
+            && resource.data.ownerId == request.auth.uid
+            && resource.data.threadId == threadId;
+
+          allow create: if isOwner(userId)
+            && isValidId(threadId)
+            && isValidId(messageId)
+            && isValidChatMessage(incoming(), userId, threadId, messageId)
+            && incoming().createdAt == request.time
+            && (
+              (exists(/databases/$(database)/documents/users/$(userId)/threads/$(threadId))
+                && get(/databases/$(database)/documents/users/$(userId)/threads/$(threadId)).data.ownerId == request.auth.uid)
+              || (existsAfter(/databases/$(database)/documents/users/$(userId)/threads/$(threadId))
+                && getAfter(/databases/$(database)/documents/users/$(userId)/threads/$(threadId)).data.ownerId == request.auth.uid)
+            );
+
+          allow update: if false;
+
+          allow delete: if isOwner(userId)
+            && isValidId(threadId)
+            && isValidId(messageId)
+            && existing().ownerId == request.auth.uid;
+        }
+      }
+
+      // Prompt templates owned by user
+      match /prompts/{promptId} {
+        allow get: if isOwner(userId) && isValidId(promptId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(promptId)
+          && isValidPromptTemplate(incoming(), userId, promptId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(promptId)
+          && existing().ownerId == request.auth.uid
+          && isValidPromptTemplate(incoming(), userId, promptId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'promptText', 'recommendedMode', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(promptId) && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // Public read-only shared thread snapshots (capability URL keyed by unguessable shareId)
+    match /sharedThreads/{shareId} {
+      allow get: if isValidShareId(shareId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidShareId(shareId)
+        && isValidSharedThread(incoming(), shareId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/threads/$(incoming().sourceThreadId))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)/threads/$(incoming().sourceThreadId)).data.ownerId == request.auth.uid;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() && isValidShareId(shareId) && existing().ownerId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isValidShareId(shareId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/sharedThreads/$(shareId));
+
+        allow list: if resource.data.shareId == shareId;
+
+        allow create: if isSignedIn()
+          && isValidShareId(shareId)
+          && isValidId(messageId)
+          && isValidSharedMessage(incoming(), shareId, messageId)
+          && incoming().createdAt == request.time
+          && (
+            (exists(/databases/$(database)/documents/sharedThreads/$(shareId))
+              && get(/databases/$(database)/documents/sharedThreads/$(shareId)).data.ownerId == request.auth.uid)
+            || (existsAfter(/databases/$(database)/documents/sharedThreads/$(shareId))
+              && getAfter(/databases/$(database)/documents/sharedThreads/$(shareId)).data.ownerId == request.auth.uid)
+          );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidShareId(shareId)
+          && isValidId(messageId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
