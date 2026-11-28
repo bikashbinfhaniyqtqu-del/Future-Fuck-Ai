@@ -45,10 +45,23 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({ size = 28, className = '' 
         stroke="url(#nav-ff-edge)"
         strokeWidth="3"
       />
-      <circle cx="64" cy="64" r="38" fill="#1989CE" fillOpacity="0.11" />
+      <motion.circle
+        cx="64"
+        cy="64"
+        r="38"
+        fill="#1989CE"
+        initial={{ fillOpacity: 0.11 }}
+        animate={{ fillOpacity: [0.1, 0.18, 0.1] }}
+        transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+      />
       <path d="M36 34H92L82 48H52V59H78L69 72H52V94H36V34Z" fill="url(#nav-ff-blue)" />
       <path d="M66 78H88L77 94H58L66 78Z" fill="#FFFFFF" fillOpacity="0.94" />
-      <path d="M89 34H97L91 48H83L89 34Z" fill="#60A5FA" />
+      <motion.path
+        d="M89 34H97L91 48H83L89 34Z"
+        fill="#60A5FA"
+        animate={{ opacity: [0.85, 1, 0.85] }}
+        transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
+      />
     </motion.svg>
   );
 };

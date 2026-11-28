@@ -209,22 +209,30 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
               <span className="text-[12px] text-[#9CA3AF]">Output Tone</span>
-              <div className="inline-flex items-center p-0.5 rounded-full bg-[#151515] border border-white/[0.06]">
-                {RESPONSE_STYLES.map((st) => (
-                  <motion.button
-                    key={st.id}
-                    type="button"
-                    whileTap={{ scale: 0.96 }}
-                    onClick={() => onChangeResponseStyle(st.id)}
-                    className={`h-7 px-3 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      responseStyle === st.id
-                        ? 'bg-white/[0.14] text-white'
-                        : 'text-[#9CA3AF] hover:text-white'
-                    }`}
-                  >
-                    {st.label}
-                  </motion.button>
-                ))}
+              <div className="relative inline-flex items-center p-0.5 rounded-full bg-[#151515] border border-white/[0.06]">
+                {RESPONSE_STYLES.map((st) => {
+                  const activeTone = responseStyle === st.id;
+                  return (
+                    <motion.button
+                      key={st.id}
+                      type="button"
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => onChangeResponseStyle(st.id)}
+                      className={`relative z-10 h-7 px-3 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        activeTone ? 'text-white' : 'text-[#9CA3AF] hover:text-white'
+                      }`}
+                    >
+                      {activeTone && (
+                        <motion.span
+                          layoutId={`${pillLayoutId}-tone`}
+                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                          className="absolute inset-0 rounded-full bg-white/[0.14] -z-10"
+                        />
+                      )}
+                      {st.label}
+                    </motion.button>
+                  );
+                })}
               </div>
             </div>
 
@@ -244,11 +252,15 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
         <motion.div
           aria-hidden="true"
           animate={{
-            opacity: isStreaming ? 0.65 : focused ? 0.4 : 0,
-            scale: isStreaming ? 1.01 : 1,
+            opacity: isStreaming ? [0.45, 0.8, 0.45] : focused ? 0.48 : 0,
+            scale: isStreaming ? [1, 1.015, 1] : 1,
           }}
-          transition={{ duration: 0.25 }}
-          className="pointer-events-none absolute -inset-px rounded-[25px] bg-[radial-gradient(ellipse_at_50%_0%,rgba(25,137,206,0.45),rgba(96,165,250,0.08)_60%,transparent_100%)] blur-md"
+          transition={
+            isStreaming
+              ? { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
+              : { duration: 0.25 }
+          }
+          className="pointer-events-none absolute -inset-px rounded-[25px] bg-[radial-gradient(ellipse_at_50%_0%,rgba(25,137,206,0.5),rgba(96,165,250,0.12)_60%,transparent_100%)] blur-md"
         />
 
         <div className="relative rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.035)] transition-colors focus-within:border-white/25">
@@ -451,17 +463,17 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                 <motion.button
                   type="button"
                   whileHover={canSend ? { scale: 1.04 } : undefined}
-                  whileTap={canSend ? { scale: 0.95 } : undefined}
+                  whileTap={canSend ? { scale: 0.94 } : undefined}
                   onClick={onSubmit}
                   disabled={!canSend}
                   aria-label="Send prompt"
-                  className={`h-10 w-10 sm:w-auto sm:px-5 rounded-full text-[14px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-200 ${
+                  className={`group h-10 w-10 sm:w-auto sm:px-5 rounded-full text-[14px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-200 ${
                     canSend
                       ? 'bg-white/90 hover:bg-white text-black shadow-[0_0_20px_rgba(255,255,255,0.18)] cursor-pointer'
                       : 'bg-white/[0.08] text-[#9CA3AF] cursor-not-allowed'
                   }`}
                 >
-                  <ArrowUp className="w-4 h-4" />
+                  <ArrowUp className="w-4 h-4 transition-transform duration-150 group-hover:-translate-y-0.5" />
                   <span className="hidden sm:inline">Send</span>
                 </motion.button>
               )}

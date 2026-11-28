@@ -347,18 +347,24 @@ export const MessageList: React.FC<MessageListProps> = ({
           )}
 
           {streamingText ? (
-            <div className="ai-prose">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  code: ({ className, children }) => (
-                    <CodeBlock className={className}>{children}</CodeBlock>
-                  ),
-                  a: ({ href, children }) => <SafeLink href={href}>{children}</SafeLink>,
-                }}
-              >
-                {streamingText}
-              </ReactMarkdown>
+            <div className="space-y-2">
+              <div className="ai-prose">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    code: ({ className, children }) => (
+                      <CodeBlock className={className}>{children}</CodeBlock>
+                    ),
+                    a: ({ href, children }) => <SafeLink href={href}>{children}</SafeLink>,
+                  }}
+                >
+                  {streamingText}
+                </ReactMarkdown>
+              </div>
+              <div className="flex items-center gap-2 pt-1 text-[11px] text-[#9CA3AF]">
+                <span className="inline-block w-[3px] h-3.5 rounded-full bg-[#1989CE] animate-stream-caret" />
+                <span>Streaming live</span>
+              </div>
             </div>
           ) : (
             <div className="py-3 space-y-3">

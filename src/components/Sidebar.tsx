@@ -75,6 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         layout="position"
         initial={{ opacity: 0, x: -6 }}
         animate={{ opacity: 1, x: 0 }}
+        whileHover={isEditing ? undefined : { x: 2 }}
         transition={{ duration: 0.16 }}
         className={`group relative rounded-[16px] transition-colors duration-150 ${
           selected
@@ -239,22 +240,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 />
               </div>
 
-              {/* Interactive mode filter segmented control */}
-              <div className="flex items-center gap-1 p-1 rounded-full bg-[#0A0A0B] border border-white/[0.06]">
-                {(['all', 'high', 'standard'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setModeFilter(mode)}
-                    className={`flex-1 h-8 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                      modeFilter === mode
-                        ? 'bg-[#151515] text-white'
-                        : 'text-[#9CA3AF] hover:text-[#E6E6E6]'
-                    }`}
-                  >
-                    {mode === 'all' ? 'All' : mode === 'high' ? 'Deep' : 'Standard'}
-                  </button>
-                ))}
+              {/* Interactive mode filter segmented control with gliding spring pill */}
+              <div className="relative flex items-center gap-1 p-1 rounded-full bg-[#0A0A0B] border border-white/[0.06]">
+                {(['all', 'high', 'standard'] as const).map((mode) => {
+                  const active = modeFilter === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setModeFilter(mode)}
+                      className={`relative z-10 flex-1 h-8 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active ? 'text-white' : 'text-[#9CA3AF] hover:text-[#E6E6E6]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="sidebar-filter-pill"
+                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                          className="absolute inset-0 rounded-full bg-[#151515] -z-10"
+                        />
+                      )}
+                      {mode === 'all' ? 'All' : mode === 'high' ? 'Deep' : 'Standard'}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

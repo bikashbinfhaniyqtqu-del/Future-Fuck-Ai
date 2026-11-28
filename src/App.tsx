@@ -954,14 +954,18 @@ function WorkspaceApp() {
               >
                 {showHeroEmptyState ? (
                   <div className="flex-1 overflow-y-auto relative">
-                    {/* Subtle animated grid & atmospheric aurora backdrop */}
+                    {/* Subtle animated grid & dual-layer atmospheric aurora backdrop */}
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-x-0 top-0 h-[480px] hero-grid-surface"
                     />
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 -top-12 h-[420px] animate-aurora bg-[radial-gradient(ellipse_55%_50%_at_50%_15%,rgba(25,137,206,0.20),rgba(96,165,250,0.06)_50%,transparent_100%)]"
+                      className="pointer-events-none absolute inset-x-0 -top-12 h-[420px] animate-aurora bg-[radial-gradient(ellipse_55%_50%_at_50%_15%,rgba(25,137,206,0.22),rgba(96,165,250,0.06)_50%,transparent_100%)]"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-8 h-[380px] animate-aurora-counter bg-[radial-gradient(ellipse_45%_45%_at_58%_25%,rgba(96,165,250,0.12),rgba(25,137,206,0.04)_55%,transparent_100%)]"
                     />
 
                     <div className="relative max-w-[840px] mx-auto px-5 sm:px-8 pt-14 pb-16 min-h-full flex flex-col justify-center">
