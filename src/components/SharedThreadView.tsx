@@ -32,24 +32,25 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full bg-black text-white flex flex-col">
+    <div className="min-h-dvh w-full bg-black text-white flex flex-col overflow-x-hidden">
       {/* Shared Snapshot Header */}
-      <header className="h-16 px-4 sm:px-6 border-b border-white/[0.06] flex items-center justify-between gap-4 shrink-0 bg-black/90 backdrop-blur-sm sticky top-0 z-20">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 sm:h-16 px-3 sm:px-6 border-b border-white/[0.06] flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-black/90 backdrop-blur-sm sticky top-0 z-20">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={onExitShare}
-            className="h-9 px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[13px] font-medium text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-9 px-3 sm:px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[12px] sm:text-[13px] font-medium text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Workspace</span>
+            <span className="hidden xs:inline sm:inline">Workspace</span>
           </button>
 
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <span className="text-[11px] font-medium text-[#60A5FA] inline-flex items-center gap-1 shrink-0">
                 <Globe className="w-3 h-3" />
-                <span>Shared View-Only</span>
+                <span className="hidden sm:inline">Shared View-Only</span>
+                <span className="sm:hidden">Shared</span>
               </span>
               {snapshot && (
                 <>
@@ -62,23 +63,24 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
                 </>
               )}
             </div>
-            <h1 className="text-[15px] font-medium text-white truncate">
+            <h1 className="text-[14px] sm:text-[15px] font-medium text-white truncate">
               {snapshot ? snapshot.title : 'Shared Conversation'}
             </h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {snapshot && (
             <button
               type="button"
               onClick={handleCopyUrl}
-              className="h-9 px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[12px] font-medium text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              aria-label="Copy shared link"
+              className="h-9 px-3 sm:px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[12px] font-medium text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
             >
               {copied ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-[#60A5FA]" />
-                  <span>Copied Link</span>
+                  <span className="hidden sm:inline">Copied Link</span>
                 </>
               ) : (
                 <>
@@ -91,10 +93,11 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
           <button
             type="button"
             onClick={onExitShare}
-            className="h-9 px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="h-9 px-3.5 sm:px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Try Future Fuck AI</span>
+            <span className="sm:hidden">Try AI</span>
+            <span className="hidden sm:inline">Try Future Fuck AI</span>
           </button>
         </div>
       </header>

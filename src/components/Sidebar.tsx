@@ -131,7 +131,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </p>
             </button>
 
-            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+            <div className="flex items-center gap-0.5 opacity-85 lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
               <button
                 type="button"
                 onClick={() => onTogglePinThread(thread.id, !thread.isPinned)}
@@ -188,7 +188,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: -272, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-            className="fixed lg:static inset-y-0 left-0 w-[272px] shrink-0 bg-[#060606] border-r border-white/[0.06] flex flex-col z-40"
+            className="fixed lg:static inset-y-0 left-0 w-[272px] max-w-[85vw] shrink-0 bg-[#060606] border-r border-white/[0.06] flex flex-col z-40 overscroll-contain"
           >
             {/* Mobile nav shortcuts */}
             <div className="flex md:hidden items-center gap-1 p-3 border-b border-white/[0.06]">

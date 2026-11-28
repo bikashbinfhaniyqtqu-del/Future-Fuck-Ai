@@ -169,7 +169,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.985 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="mb-3 rounded-[24px] bg-[#0A0A0B] border border-white/10 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.6)] space-y-3"
+            className="mb-3 rounded-[20px] sm:rounded-[24px] bg-[#0A0A0B] border border-white/10 p-3.5 sm:p-4 shadow-[0_24px_60px_rgba(0,0,0,0.6)] space-y-3 max-h-[42dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <span className="text-[13px] font-medium text-white">Uncensored Focus &amp; Style</span>
@@ -312,7 +312,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
           )}
 
           {/* Textarea Input */}
-          <div className="px-5 pt-4 pb-2">
+          <div className="px-4 sm:px-5 pt-3.5 sm:pt-4 pb-1.5 sm:pb-2">
             <textarea
               value={input}
               onChange={(e) => onChangeInput(e.target.value)}
@@ -323,14 +323,14 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
               placeholder="Ask anything unfiltered..."
               aria-label="Ask Future Fuck AI"
               className={`w-full bg-transparent text-white placeholder:text-[#9CA3AF] outline-none resize-none leading-relaxed ${
-                heroLayout ? 'text-[18px] md:text-[20px] font-normal' : 'text-[16px] font-normal'
+                heroLayout ? 'text-[16px] sm:text-[19px] font-normal' : 'text-[15px] sm:text-[16px] font-normal'
               }`}
             />
           </div>
 
           {/* Bottom Interactive Controls */}
-          <div className="px-4 pb-3.5 pt-1 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="px-3 sm:px-4 pb-3 sm:pb-3.5 pt-1 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {/* Thinking Mode Segmented Control with gliding spring pill */}
               <div
                 role="group"
@@ -340,7 +340,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangeThinkingMode('standard')}
-                  className={`relative z-10 h-8 px-3.5 rounded-full text-[12px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative z-10 h-8 px-2.5 sm:px-3.5 rounded-full text-[11.5px] sm:text-[12px] font-medium flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     thinkingMode === 'standard'
                       ? 'text-white'
                       : 'text-[#9CA3AF] hover:text-[#E6E6E6]'
@@ -359,7 +359,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangeThinkingMode('high')}
-                  className={`relative z-10 h-8 px-3.5 rounded-full text-[12px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative z-10 h-8 px-2.5 sm:px-3.5 rounded-full text-[11.5px] sm:text-[12px] font-medium flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     thinkingMode === 'high'
                       ? 'text-[#F4F9FD]'
                       : 'text-[#9CA3AF] hover:text-[#E6E6E6]'
@@ -383,7 +383,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={() => setFocusOpen((prev) => !prev)}
-                className={`h-9 px-3.5 rounded-full border text-[12px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`h-9 px-3 sm:px-3.5 rounded-full border text-[11.5px] sm:text-[12px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   systemPrompt.trim() || responseStyle !== 'direct'
                     ? 'bg-[#1989CE]/15 border-[#1989CE]/40 text-[#60A5FA]'
                     : 'bg-transparent border-white/[0.08] text-[#E6E6E6] hover:bg-white/[0.06]'
@@ -404,10 +404,10 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                     type="button"
                     onClick={onResetPreferredModel}
                     title="Click to return to Auto Uncensored routing"
-                    className="h-9 px-3 rounded-full bg-[#1989CE]/15 border border-[#1989CE]/35 text-[12px] text-[#60A5FA] hover:text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-9 px-3 rounded-full bg-[#1989CE]/15 border border-[#1989CE]/35 text-[11.5px] sm:text-[12px] text-[#60A5FA] hover:text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>{formatPinnedModelLabel(preferredModel)}</span>
-                    <X className="w-3 h-3" />
+                    <span className="max-w-[130px] truncate">{formatPinnedModelLabel(preferredModel)}</span>
+                    <X className="w-3 h-3 shrink-0" />
                   </motion.button>
                 )}
               </AnimatePresence>
@@ -433,10 +433,10 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
             </div>
 
             {/* Daily Quota & Primary Send / Stop Pill Action */}
-            <div className="flex items-center gap-3 shrink-0">
-              {quota && (
+            <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 pt-0.5 sm:pt-0 border-t border-white/[0.05] sm:border-t-0">
+              {quota ? (
                 <span
-                  className={`text-[11px] tabular-nums whitespace-nowrap ${
+                  className={`text-[11px] tabular-nums truncate ${
                     isMaintenance || isQuotaExhausted ? 'text-amber-400' : 'text-[#9CA3AF]'
                   }`}
                 >
@@ -446,6 +446,8 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                       ? `0/${quota.limit} daily Q&A left · Resets 00:00 UTC`
                       : `${quota.remaining}/${quota.limit} daily Q&A left`}
                 </span>
+              ) : (
+                <span />
               )}
               {isStreaming ? (
                 <motion.button
@@ -454,7 +456,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                   whileTap={{ scale: 0.95 }}
                   onClick={onStop}
                   aria-label="Stop generation"
-                  className="h-10 px-5 rounded-full bg-white/85 hover:bg-white text-black text-[14px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-white/85 hover:bg-white text-black text-[13px] sm:text-[14px] font-medium flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
                   <span>Stop</span>
@@ -467,14 +469,14 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                   onClick={onSubmit}
                   disabled={!canSend}
                   aria-label="Send prompt"
-                  className={`group h-10 w-10 sm:w-auto sm:px-5 rounded-full text-[14px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-200 ${
+                  className={`group h-9 sm:h-10 px-4 sm:px-5 rounded-full text-[13px] sm:text-[14px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-200 shrink-0 ${
                     canSend
                       ? 'bg-white/90 hover:bg-white text-black shadow-[0_0_20px_rgba(255,255,255,0.18)] cursor-pointer'
                       : 'bg-white/[0.08] text-[#9CA3AF] cursor-not-allowed'
                   }`}
                 >
                   <ArrowUp className="w-4 h-4 transition-transform duration-150 group-hover:-translate-y-0.5" />
-                  <span className="hidden sm:inline">Send</span>
+                  <span>Send</span>
                 </motion.button>
               )}
             </div>

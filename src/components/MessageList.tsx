@@ -122,7 +122,7 @@ const CodeBlock: React.FC<{ className?: string; children?: React.ReactNode }> = 
   };
 
   return (
-    <div className="my-4 rounded-[16px] bg-[#060606] border border-white/[0.08] overflow-hidden">
+    <div className="my-4 rounded-[16px] bg-[#060606] border border-white/[0.08] overflow-hidden w-full max-w-full min-w-0">
       <div className="px-4 py-2 border-b border-white/[0.06] flex items-center justify-between gap-3 bg-[#0A0A0B]">
         <div className="flex items-center gap-2 text-[12px] font-mono text-[#9CA3AF]">
           <span>{language}</span>
@@ -247,7 +247,7 @@ const AssistantMessageItem: React.FC<{ message: ChatMessage }> = ({ message }) =
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 w-full min-w-0">
       {message.thinkingContent && <ReasoningTrace content={message.thinkingContent} />}
 
       <div className="ai-prose">
@@ -314,7 +314,7 @@ export const MessageList: React.FC<MessageListProps> = ({
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="flex justify-end"
           >
-            <div className="max-w-[85%] md:max-w-[75%] rounded-[24px] bg-[#151515] border border-white/[0.08] px-5 py-3.5 text-[16px] leading-relaxed text-white whitespace-pre-wrap">
+            <div className="max-w-[90%] sm:max-w-[85%] md:max-w-[75%] rounded-[20px] sm:rounded-[24px] bg-[#151515] border border-white/[0.08] px-4 sm:px-5 py-3 sm:py-3.5 text-[15px] sm:text-[16px] leading-relaxed text-white whitespace-pre-wrap break-words min-w-0">
               {msg.hasAttachment && (
                 <p className="text-[11px] text-[#60A5FA] mb-1.5">Attached context included</p>
               )}

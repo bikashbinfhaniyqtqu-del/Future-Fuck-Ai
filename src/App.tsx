@@ -779,7 +779,7 @@ function WorkspaceApp() {
   }
 
   return (
-    <div className="h-screen w-full bg-black text-white flex flex-col overflow-hidden">
+    <div className="h-dvh w-full bg-black text-white flex flex-col overflow-hidden">
       <TopNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -953,36 +953,37 @@ function WorkspaceApp() {
                 className="flex-1 min-h-0 flex flex-col"
               >
                 {showHeroEmptyState ? (
-                  <div className="flex-1 overflow-y-auto relative">
+                  <div className="flex-1 overflow-y-auto overflow-x-hidden relative">
                     {/* Subtle animated grid & dual-layer atmospheric aurora backdrop */}
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 top-0 h-[480px] hero-grid-surface"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-[420px] sm:h-[480px] hero-grid-surface"
                     />
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 -top-12 h-[420px] animate-aurora bg-[radial-gradient(ellipse_55%_50%_at_50%_15%,rgba(25,137,206,0.22),rgba(96,165,250,0.06)_50%,transparent_100%)]"
+                      className="pointer-events-none absolute inset-x-0 -top-12 h-[360px] sm:h-[420px] animate-aurora bg-[radial-gradient(ellipse_55%_50%_at_50%_15%,rgba(25,137,206,0.22),rgba(96,165,250,0.06)_50%,transparent_100%)]"
                     />
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 top-8 h-[380px] animate-aurora-counter bg-[radial-gradient(ellipse_45%_45%_at_58%_25%,rgba(96,165,250,0.12),rgba(25,137,206,0.04)_55%,transparent_100%)]"
+                      className="pointer-events-none absolute inset-x-0 top-8 h-[320px] sm:h-[380px] animate-aurora-counter bg-[radial-gradient(ellipse_45%_45%_at_58%_25%,rgba(96,165,250,0.12),rgba(25,137,206,0.04)_55%,transparent_100%)]"
                     />
 
-                    <div className="relative max-w-[840px] mx-auto px-5 sm:px-8 pt-14 pb-16 min-h-full flex flex-col justify-center">
-                      <motion.div
-                        initial={{ opacity: 0, y: 14 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
-                        className="text-center space-y-3 mb-9"
-                      >
-                        <h1 className="text-[32px] sm:text-[36px] leading-[1.11] font-normal text-white text-balance">
-                          Ask anything. Free &amp; uncensored.
-                        </h1>
-                        <p className="text-[16px] text-[#9CA3AF] max-w-xl mx-auto leading-relaxed">
-                          Pure open-source uncensored AI for deep code architecture, prompt
-                          engineering, and unfiltered reasoning.
-                        </p>
-                      </motion.div>
+                    <div className="relative max-w-[840px] mx-auto px-3.5 sm:px-8 py-8 sm:py-14 min-h-full flex flex-col">
+                      <div className="my-auto w-full">
+                        <motion.div
+                          initial={{ opacity: 0, y: 14 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+                          className="text-center space-y-2.5 sm:space-y-3 mb-6 sm:mb-9"
+                        >
+                          <h1 className="text-[26px] sm:text-[36px] leading-[1.15] font-normal text-white text-balance">
+                            Ask anything. Free &amp; uncensored.
+                          </h1>
+                          <p className="text-[14px] sm:text-[16px] text-[#9CA3AF] max-w-xl mx-auto leading-relaxed">
+                            Pure open-source uncensored AI for deep code architecture, prompt
+                            engineering, and unfiltered reasoning.
+                          </p>
+                        </motion.div>
 
                       <motion.div
                         initial={{ opacity: 0, y: 16 }}
@@ -1036,13 +1037,14 @@ function WorkspaceApp() {
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.35, delay: 0.22 }}
-                        className="mt-6 text-center text-[12px] text-[#9CA3AF]"
+                        className="mt-5 sm:mt-6 text-center text-[12px] text-[#9CA3AF]"
                       >
                         Engineered by{' '}
                         <span className="font-medium bg-gradient-to-r from-white via-[#D8E7FF] to-[#60A5FA] bg-clip-text text-transparent">
                           Bikash Bindhani
                         </span>
                       </motion.p>
+                      </div>
                     </div>
                   </div>
                 ) : (
@@ -1053,26 +1055,26 @@ function WorkspaceApp() {
                         initial={{ opacity: 0, y: -6 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.18 }}
-                        className="px-6 py-3 border-b border-white/[0.06] flex items-center justify-between gap-4 shrink-0 bg-black/80 backdrop-blur-xs"
+                        className="px-3.5 sm:px-6 py-2.5 sm:py-3 border-b border-white/[0.06] flex items-center justify-between gap-3 shrink-0 bg-black/80 backdrop-blur-xs"
                       >
                         <div className="min-w-0">
-                          <h1 className="text-[15px] font-medium text-white truncate">
+                          <h1 className="text-[14px] sm:text-[15px] font-medium text-white truncate">
                             {activeThread.title}
                           </h1>
-                          <p className="text-[12px] text-[#9CA3AF] truncate">
+                          <p className="text-[11px] sm:text-[12px] text-[#9CA3AF] truncate">
                             {thinkingMode === 'high'
                               ? 'Deep Thinking · Open-source reasoning'
                               : 'Auto Free · Open-source uncensored'}
                           </p>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                           <motion.button
                             type="button"
                             whileHover={{ scale: 1.03 }}
                             whileTap={{ scale: 0.96 }}
                             onClick={() => void handleOpenShare()}
                             disabled={isStreaming || activeMessages.length === 0}
-                            className="h-9 px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-45 text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                            className="h-8 sm:h-9 px-3 sm:px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-45 text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                           >
                             <Share2 className="w-3.5 h-3.5" />
                             <span>Share</span>
@@ -1082,7 +1084,8 @@ function WorkspaceApp() {
                             whileHover={{ scale: 1.03 }}
                             whileTap={{ scale: 0.96 }}
                             onClick={handleExportMarkdown}
-                            className="h-9 px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[12px] font-medium text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            aria-label="Export Markdown"
+                            className="h-8 sm:h-9 px-3 sm:px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[12px] font-medium text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span className="hidden sm:inline">Export Markdown</span>
@@ -1092,8 +1095,8 @@ function WorkspaceApp() {
                     )}
 
                     {/* Scrollable Message Stream */}
-                    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-8">
-                      <div className="max-w-[820px] mx-auto">
+                    <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-5 sm:py-8">
+                      <div className="max-w-[820px] mx-auto min-w-0">
                         <MessageList
                           messages={activeMessages}
                           streamingText={streamingText}
@@ -1113,7 +1116,7 @@ function WorkspaceApp() {
                     </div>
 
                     {/* Pinned Composer */}
-                    <div className="px-4 sm:px-6 pb-5 pt-2 bg-gradient-to-t from-black via-black to-transparent shrink-0">
+                    <div className="px-3 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5 pt-2 bg-gradient-to-t from-black via-black to-transparent shrink-0">
                       <div className="max-w-[820px] mx-auto">
                         <PromptComposer
                           input={input}

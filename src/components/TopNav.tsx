@@ -47,26 +47,26 @@ export const TopNav: React.FC<TopNavProps> = ({
   }, [menuOpen]);
 
   return (
-    <header className="h-16 px-4 md:px-6 flex items-center justify-between gap-8 border-b border-white/[0.06] bg-black/95 backdrop-blur-md shrink-0 z-30">
+    <header className="h-14 sm:h-16 px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-8 border-b border-white/[0.06] bg-black/95 backdrop-blur-md shrink-0 z-30">
       {/* Zone 1: Brand wordmark + sidebar toggle */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <motion.button
           type="button"
           whileHover={{ scale: 1.05 }}
           whileTap={{ scale: 0.94 }}
           onClick={onToggleSidebar}
           aria-label="Toggle conversation sidebar"
-          className="w-10 h-10 rounded-full flex items-center justify-center text-[#E6E6E6] hover:text-white hover:bg-white/[0.06] transition-colors duration-200 cursor-pointer"
+          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-[#E6E6E6] hover:text-white hover:bg-white/[0.06] transition-colors duration-200 shrink-0 cursor-pointer"
         >
           <PanelLeft className="w-[18px] h-[18px]" />
         </motion.button>
         <button
           type="button"
           onClick={() => onSelectTab('chat')}
-          className="inline-flex items-center gap-2.5 text-[18px] font-medium tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer group"
+          className="inline-flex items-center gap-2 sm:gap-2.5 min-w-0 text-[16px] sm:text-[18px] font-medium tracking-tight text-white whitespace-nowrap cursor-pointer group"
         >
-          <BrandLogo size={28} />
-          <span className="transition-colors duration-200 group-hover:text-[#D8E7FF]">
+          <BrandLogo size={26} className="shrink-0" />
+          <span className="truncate transition-colors duration-200 group-hover:text-[#D8E7FF]">
             Future Fuck AI
           </span>
         </button>
@@ -164,7 +164,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.96 }}
             onClick={onSignIn}
-            className="h-10 px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[14px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_24px_rgba(25,137,206,0.3)]"
+            className="h-9 sm:h-10 px-4 sm:px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] sm:text-[14px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_24px_rgba(25,137,206,0.3)]"
           >
             Sign in
           </motion.button>

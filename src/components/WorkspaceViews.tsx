@@ -76,9 +76,9 @@ export const ReasoningLabView: React.FC<{
   onLaunchPrompt: (payload: LaunchPromptPayload) => void;
 }> = ({ onLaunchPrompt }) => {
   return (
-    <div className="max-w-[1040px] mx-auto px-6 py-10 space-y-10">
+    <div className="max-w-[1040px] mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-7 sm:space-y-10">
       <div className="max-w-2xl space-y-3">
-        <h1 className="text-[36px] leading-[1.11] font-normal text-white text-balance">
+        <h1 className="text-[28px] sm:text-[36px] leading-[1.11] font-normal text-white text-balance">
           Deep Reasoning Studio
         </h1>
         <p className="text-[16px] leading-relaxed text-[#E6E6E6]">
@@ -197,9 +197,9 @@ export const ModelsView: React.FC<{
   ];
 
   return (
-    <div className="max-w-[1040px] mx-auto px-6 py-10 space-y-10">
+    <div className="max-w-[1040px] mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-7 sm:space-y-10">
       <div className="max-w-2xl space-y-3">
-        <h1 className="text-[36px] leading-[1.11] font-normal text-white text-balance">
+        <h1 className="text-[28px] sm:text-[36px] leading-[1.11] font-normal text-white text-balance">
           Open-Source Model Pool
         </h1>
         <p className="text-[16px] leading-relaxed text-[#E6E6E6]">
@@ -467,18 +467,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1040px] mx-auto px-6 py-10 space-y-8">
+    <div className="max-w-[1040px] mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-6 sm:space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-2">
-          <h1 className="text-[36px] leading-[1.11] font-normal text-white">Prompt Library</h1>
-          <p className="text-[16px] text-[#E6E6E6]">
+          <h1 className="text-[28px] sm:text-[36px] leading-[1.11] font-normal text-white">Prompt Library</h1>
+          <p className="text-[15px] sm:text-[16px] text-[#E6E6E6]">
             Reusable instructions and reasoning templates synced to your account.
           </p>
         </div>
         <button
           type="button"
           onClick={openCreateModal}
-          className="h-11 px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[14px] font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="h-10 sm:h-11 px-5 sm:px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] sm:text-[14px] font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>{user ? 'New Template' : 'Sign in to Save'}</span>
@@ -486,14 +486,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-full bg-[#0A0A0B] border border-white/[0.08]">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-center gap-1 p-1 rounded-full bg-[#0A0A0B] border border-white/[0.08] overflow-x-auto max-w-full">
           {(['All', 'Engineering', 'Research', 'Creative', 'General'] as const).map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setCategoryFilter(cat)}
-              className={`h-8 px-4 rounded-full text-[13px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              className={`h-8 px-3 sm:px-4 rounded-full text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 categoryFilter === cat
                   ? 'bg-[#151515] text-white'
                   : 'text-[#9CA3AF] hover:text-white'
@@ -643,7 +643,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[12px] text-[#9CA3AF] mb-1.5">Category</label>
                     <select

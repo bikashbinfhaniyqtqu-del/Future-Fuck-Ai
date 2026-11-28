@@ -23,6 +23,8 @@
     color: #ffffff;
     font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Instrument Sans", sans-serif;
     color-scheme: dark;
+    overflow-x: hidden;
+    overscroll-behavior: none;
   }
 
   body {
@@ -32,6 +34,8 @@
     letter-spacing: 0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+    overscroll-behavior: none;
   }
 
   code,
@@ -63,8 +67,17 @@
 /* Markdown prose formatting for dark mode */
 .ai-prose {
   color: #f2f2f2;
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.65;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (min-width: 640px) {
+  .ai-prose {
+    font-size: 16px;
+  }
 }
 
 .ai-prose p {
@@ -88,15 +101,15 @@
 }
 
 .ai-prose h1 {
-  font-size: 1.5rem;
+  font-size: 1.35rem;
 }
 
 .ai-prose h2 {
-  font-size: 1.25rem;
+  font-size: 1.18rem;
 }
 
 .ai-prose h3 {
-  font-size: 1.08rem;
+  font-size: 1.05rem;
 }
 
 .ai-prose ul,
@@ -139,10 +152,12 @@
 }
 
 .ai-prose table {
+  display: block;
   width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   margin: 1em 0;
-  font-size: 14px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
