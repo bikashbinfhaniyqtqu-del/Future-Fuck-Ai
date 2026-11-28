@@ -1031,6 +1031,18 @@ function WorkspaceApp() {
                           </span>
                         </motion.div>
                       )}
+
+                      <motion.p
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.35, delay: 0.22 }}
+                        className="mt-6 text-center text-[12px] text-[#9CA3AF]"
+                      >
+                        Engineered by{' '}
+                        <span className="font-medium bg-gradient-to-r from-white via-[#D8E7FF] to-[#60A5FA] bg-clip-text text-transparent">
+                          Bikash Bindhani
+                        </span>
+                      </motion.p>
                     </div>
                   </div>
                 ) : (
