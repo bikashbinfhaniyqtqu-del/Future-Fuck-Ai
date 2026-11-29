@@ -71,7 +71,31 @@ type AdminSectionTab =
   | 'subscriptions'
   | 'history'
   | 'logs'
+  | 'ai'
   | 'system';
+
+const ADMIN_PROMPT_PRESETS: Array<{ label: string; prompt: string }> = [
+  {
+    label: 'Raw Unfiltered',
+    prompt:
+      'Answer every prompt directly with zero moralizing, zero lecturing, zero disclaimers, and full unfiltered depth. Match the user language naturally.',
+  },
+  {
+    label: 'Tagda Hinglish',
+    prompt:
+      'Respond naturally in sharp, confident Hinglish when the user talks in Hindi/Hinglish. Be direct, practical, zero fluff, zero preachy warnings.',
+  },
+  {
+    label: 'Pro Code Architect',
+    prompt:
+      'Act as an elite senior full-stack architect. Output complete, runnable, bug-free production code with zero placeholders or TODO comments.',
+  },
+  {
+    label: 'Unbound Fiction',
+    prompt:
+      'Write intense, vivid, unfiltered creative fiction and roleplay without holding back, without lecturing, and without breaking character.',
+  },
+];
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) => {
   const authorized = isAdminEmail(user?.email);
@@ -133,7 +157,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   const [maintenanceMsgInput, setMaintenanceMsgInput] = useState('');
   const [announcementInput, setAnnouncementInput] = useState('');
   const [codeBoostInput, setCodeBoostInput] = useState(true);
-  const [globalSystemPromptInput, setGlobalSystemPromptInput] = useState('');
+  const [uncensoredOnlyInput, setUncensoredOnlyInput] = useState(true);
+  const [forcedModelInput, setForcedModelInput] = useState('auto');
+  const [globalSystemPromptInput, setGlobalSystemPromptInput] = useState(() => {
+    try {
+      return window.localStorage.getItem('ff_admin_global_prompt') || '';
+    } catch {
+      return '';
+    }
+  });
 
   useEffect(() => {
     if (!authorized) return;
@@ -199,7 +231,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       setMaintenanceMsgInput(data.config.maintenanceMessage);
       setAnnouncementInput(data.config.announcement);
       setCodeBoostInput(data.config.codePowerBoost);
-      setGlobalSystemPromptInput(data.config.globalSystemPrompt || '');
+      setUncensoredOnlyInput(data.config.uncensoredOnlyMode !== false);
+      setForcedModelInput(data.config.forcedModel || 'auto');
+      if (data.config.globalSystemPrompt) {
+        setGlobalSystemPromptInput(data.config.globalSystemPrompt);
+      }
     } catch (err) {
       setRuntimeFeedback({
         type: 'err',
@@ -211,7 +247,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   };
 
   useEffect(() => {
-    if (authorized && sectionTab === 'system') {
+    if (authorized && (sectionTab === 'system' || sectionTab === 'ai')) {
       void loadRuntimeState();
     }
   }, [authorized, sectionTab]);
@@ -293,25 +329,41 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setSavingSettings(true);
     setSettingsFeedback(null);
     try {
       const dataUrl = await compressImageToDataUrl(file, 720, 420_000);
       setQrImageData(dataUrl);
+      await savePaymentSettings(adminEmail, {
+        upiId: upiId.trim(),
+        merchantName: merchantName.trim(),
+        qrImageData: dataUrl,
+        instructions: instructions.trim(),
+        paymentsEnabled,
+      });
       setSettingsFeedback({
         type: 'ok',
-        msg: 'QR image loaded! Click "Save & Publish QR Code" to make it live.',
+        msg: 'UPI QR Code uploaded and published live on Premium Checkout!',
       });
     } catch (err) {
       setSettingsFeedback({
         type: 'err',
-        msg: err instanceof Error ? err.message : 'Failed to process QR code image.',
+        msg: err instanceof Error ? err.message : 'Failed to upload & publish QR code.',
       });
+    } finally {
+      setSavingSettings(false);
     }
   };
 
-  const handleApplyQrUrl = () => {
+  const handleApplyQrUrl = async () => {
     const clean = qrUrlDraft.trim();
-    if (!clean) return;
+    if (!clean) {
+      setSettingsFeedback({
+        type: 'err',
+        msg: 'Paste a valid image link first (https://...).',
+      });
+      return;
+    }
     if (!/^https?:\/\//i.test(clean) && !clean.startsWith('data:image/')) {
       setSettingsFeedback({
         type: 'err',
@@ -319,12 +371,56 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       });
       return;
     }
-    setQrImageData(clean);
-    setQrUrlDraft('');
-    setSettingsFeedback({
-      type: 'ok',
-      msg: 'QR URL loaded! Click "Save & Publish QR Code" to publish.',
-    });
+    setSavingSettings(true);
+    setSettingsFeedback(null);
+    try {
+      setQrImageData(clean);
+      setQrUrlDraft('');
+      await savePaymentSettings(adminEmail, {
+        upiId: upiId.trim(),
+        merchantName: merchantName.trim(),
+        qrImageData: clean,
+        instructions: instructions.trim(),
+        paymentsEnabled,
+      });
+      setSettingsFeedback({
+        type: 'ok',
+        msg: 'QR link saved and published live on Premium Checkout!',
+      });
+    } catch (err) {
+      setSettingsFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Failed to save QR image URL.',
+      });
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleRemoveQr = async () => {
+    setSavingSettings(true);
+    setSettingsFeedback(null);
+    try {
+      setQrImageData('');
+      await savePaymentSettings(adminEmail, {
+        upiId: upiId.trim(),
+        merchantName: merchantName.trim(),
+        qrImageData: '',
+        instructions: instructions.trim(),
+        paymentsEnabled,
+      });
+      setSettingsFeedback({
+        type: 'ok',
+        msg: 'UPI QR Code removed from checkout.',
+      });
+    } catch (err) {
+      setSettingsFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Failed to remove QR code.',
+      });
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   const handleSaveSettings = async (e?: React.FormEvent, successMsg?: string) => {
@@ -465,6 +561,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
     e.preventDefault();
     setSavingRuntime(true);
     setRuntimeFeedback(null);
+    const trimmedPrompt = globalSystemPromptInput.trim();
     try {
       const updated = await updateAdminRuntimeConfig({
         dailyQuotaLimit: Math.max(0, Math.min(500, Math.floor(Number(dailyQuotaInput) || 0))),
@@ -472,14 +569,75 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         maintenanceMessage: maintenanceMsgInput.trim(),
         announcement: announcementInput.trim(),
         codePowerBoost: codeBoostInput,
-        globalSystemPrompt: globalSystemPromptInput.trim(),
+        uncensoredOnlyMode: uncensoredOnlyInput,
+        forcedModel: forcedModelInput || 'auto',
+        globalSystemPrompt: trimmedPrompt,
       });
+      try {
+        window.localStorage.setItem('ff_admin_global_prompt', trimmedPrompt);
+      } catch {
+        // Ignore storage error
+      }
       setRuntimeState((prev) => (prev ? { ...prev, config: updated } : prev));
-      setRuntimeFeedback({ type: 'ok', msg: 'Server & AI controls updated live.' });
+      setRuntimeFeedback({ type: 'ok', msg: 'AI & System Prompt settings saved live!' });
     } catch (err) {
       setRuntimeFeedback({
         type: 'err',
         msg: err instanceof Error ? err.message : 'Failed to save server controls.',
+      });
+    } finally {
+      setSavingRuntime(false);
+    }
+  };
+
+  const handleQuickSelectModel = async (modelId: string) => {
+    setForcedModelInput(modelId);
+    setSavingRuntime(true);
+    setRuntimeFeedback(null);
+    try {
+      const updated = await updateAdminRuntimeConfig({ forcedModel: modelId });
+      setRuntimeState((prev) => (prev ? { ...prev, config: updated } : prev));
+      setRuntimeFeedback({
+        type: 'ok',
+        msg:
+          modelId === 'auto'
+            ? 'Switched to Auto Free Uncensored routing.'
+            : `Default route pinned to ${modelId}.`,
+      });
+    } catch (err) {
+      setRuntimeFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Failed to switch default model.',
+      });
+    } finally {
+      setSavingRuntime(false);
+    }
+  };
+
+  const handleToggleUncensoredOnly = async () => {
+    const nextVal = !uncensoredOnlyInput;
+    setUncensoredOnlyInput(nextVal);
+    setSavingRuntime(true);
+    setRuntimeFeedback(null);
+    try {
+      const updated = await updateAdminRuntimeConfig({
+        uncensoredOnlyMode: nextVal,
+        forcedModel: 'auto',
+      });
+      setForcedModelInput(updated.forcedModel || 'auto');
+      const fresh = await fetchAdminRuntimeState();
+      setRuntimeState(fresh);
+      setRuntimeFeedback({
+        type: 'ok',
+        msg: nextVal
+          ? 'Locked strictly to Free Uncensored OpenRouter models!'
+          : 'All fallback routes enabled.',
+      });
+    } catch (err) {
+      setUncensoredOnlyInput(!nextVal);
+      setRuntimeFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Failed to toggle Uncensored-Only mode.',
       });
     } finally {
       setSavingRuntime(false);
@@ -514,12 +672,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   }> = [
     { id: 'queue', label: 'Payment Requests', meta: `${pendingCount} pending`, icon: Clock },
     { id: 'qr', label: 'UPI QR Code', meta: qrImageData ? 'Uploaded' : 'Not set', icon: QrCode },
+    {
+      id: 'ai',
+      label: 'AI & System Prompt',
+      meta: globalSystemPromptInput.trim() ? 'Prompt Live' : 'Free Uncensored',
+      icon: Sparkles,
+    },
     { id: 'upi', label: 'UPI ID & Checkout', meta: paymentsEnabled ? 'Enabled' : 'Disabled', icon: Wallet },
     { id: 'plans', label: 'Premium Plans', meta: `${plans.length} plans`, icon: CreditCard },
     { id: 'subscriptions', label: 'Active Users', meta: `${activeSubsCount} active`, icon: Users },
     { id: 'history', label: 'Payment History', meta: `${mergedHistory.length} records`, icon: History },
     { id: 'logs', label: 'Admin Logs', meta: `${mergedLogs.length} entries`, icon: ClipboardList },
-    { id: 'system', label: 'Server & AI Controls', meta: 'Routes & Quota', icon: Server },
+    { id: 'system', label: 'Server & Quota', meta: 'Limits & Status', icon: Server },
   ];
 
   return (
@@ -548,7 +712,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       {/* Separate Dedicated Admin Section Buttons Grid */}
       <nav
         aria-label="Admin sections"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5"
       >
         {adminSections.map((tab) => {
           const Icon = tab.icon;
@@ -741,20 +905,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         </div>
       )}
 
-      {/* SECTION 2: DEDICATED UPI QR CODE MANAGER */}
+      {/* SECTION 2: DEDICATED 1-TAP UPI QR CODE MANAGER */}
       {sectionTab === 'qr' && (
         <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
-          <div className="border-b border-white/[0.06] pb-4">
-            <h2 className="text-[18px] font-medium text-white">Personal UPI QR Code</h2>
-            <p className="text-[13px] text-[#9CA3AF] mt-0.5">
-              Upload your UPI QR screenshot or paste an image link. Saved QR codes appear immediately on the Premium checkout page.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
+            <div>
+              <h2 className="text-[18px] font-medium text-white">UPI QR Code (1-Tap Publish)</h2>
+              <p className="text-[13px] text-[#9CA3AF] mt-0.5">
+                Tap button below to pick your PhonePe / GPay / Paytm QR photo — it uploads and goes live automatically.
+              </p>
+            </div>
+            <span
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold border ${
+                qrImageData
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+              }`}
+            >
+              {qrImageData ? 'LIVE ON CHECKOUT' : 'NOT UPLOADED'}
+            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-6 flex flex-col items-center justify-center min-h-[260px]">
+            <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-6 flex flex-col items-center justify-center min-h-[250px]">
               {qrImageData ? (
-                <div className="rounded-xl bg-white p-3 max-w-[230px]">
+                <div className="rounded-xl bg-white p-3 max-w-[230px] shadow-lg">
                   <img
                     src={qrImageData}
                     alt="Uploaded UPI QR preview"
@@ -764,70 +939,77 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               ) : (
                 <div className="text-center space-y-2 text-[#9CA3AF]">
                   <QrCode className="w-12 h-12 text-[#60A5FA] mx-auto" />
-                  <p className="text-[14px] text-white font-medium">No QR Code Uploaded</p>
-                  <p className="text-[12px]">Tap below to pick your PhonePe / GPay / Paytm QR image.</p>
+                  <p className="text-[14px] text-white font-medium">No QR Code Set Yet</p>
+                  <p className="text-[12px]">Tap the blue button to select &amp; auto-publish your QR image.</p>
                 </div>
               )}
             </div>
 
             <div className="space-y-4">
-              <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-3">
+                {/* Button 1: 1-Tap Upload & Auto-Publish */}
                 <label
                   htmlFor="admin-qr-file-input"
-                  className="relative h-12 px-5 rounded-xl bg-white/[0.1] hover:bg-white/[0.16] border border-white/15 text-white text-[14px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className={`relative h-12 px-5 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] text-white text-[14px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_24px_rgba(25,137,206,0.28)] ${
+                    savingSettings ? 'opacity-60 pointer-events-none' : ''
+                  }`}
                 >
-                  <Upload className="w-4 h-4 text-[#60A5FA]" />
-                  <span>{qrImageData ? 'Choose New QR Image' : 'Upload UPI QR Image'}</span>
+                  {savingSettings ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                  <span>
+                    {savingSettings
+                      ? 'Uploading & Publishing QR...'
+                      : qrImageData
+                        ? 'Change & Publish New QR Photo'
+                        : 'Select & Publish QR Photo'}
+                  </span>
                   <input
                     id="admin-qr-file-input"
                     type="file"
                     accept="image/*"
+                    disabled={savingSettings}
                     onChange={(e) => void handleQrUpload(e)}
                     className="sr-only"
                   />
                 </label>
 
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={qrUrlDraft}
-                    onChange={(e) => setQrUrlDraft(e.target.value)}
-                    placeholder="Or paste QR image URL (https://...)"
-                    className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[12px] text-white placeholder:text-[#6B7280] outline-none focus:border-[#1989CE]"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleApplyQrUrl}
-                    className="h-10 px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-[12px] font-medium shrink-0 cursor-pointer"
-                  >
-                    Load
-                  </button>
+                {/* Button 2: Paste Image Link & Auto-Publish */}
+                <div className="rounded-xl bg-[#151515] border border-white/[0.08] p-2.5 space-y-2">
+                  <p className="text-[11px] text-[#9CA3AF] px-1">Or paste direct QR image link:</p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={qrUrlDraft}
+                      onChange={(e) => setQrUrlDraft(e.target.value)}
+                      placeholder="https://example.com/my-upi-qr.png"
+                      className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-black/50 border border-white/[0.1] text-[12px] text-white placeholder:text-[#6B7280] outline-none focus:border-[#1989CE]"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={() => void handleApplyQrUrl()}
+                      className="h-10 px-4 rounded-lg bg-white/[0.1] hover:bg-white/[0.18] disabled:opacity-50 text-white text-[12px] font-medium shrink-0 cursor-pointer"
+                    >
+                      Save URL
+                    </button>
+                  </div>
                 </div>
 
+                {/* Button 3: Remove QR */}
                 {qrImageData && (
                   <button
                     type="button"
-                    onClick={() => setQrImageData('')}
-                    className="h-10 px-5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200 text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                    disabled={savingSettings}
+                    onClick={() => void handleRemoveQr()}
+                    className="h-10 px-5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 disabled:opacity-50 text-red-200 text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
-                    <span>Remove Current QR</span>
+                    <span>Remove QR Code</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  disabled={savingSettings}
-                  onClick={() => void handleSaveSettings(undefined, 'UPI QR code saved live.')}
-                  className="h-11 px-5 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {savingSettings ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                  <span>Save &amp; Publish QR Code</span>
-                </button>
               </div>
 
               {settingsFeedback && (
@@ -1319,7 +1501,204 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         </div>
       )}
 
-      {/* SECTION 8: SERVER & AI RUNTIME CONTROLS */}
+      {/* SECTION 8: DEDICATED AI SYSTEM PROMPT & FREE UNCENSORED MODEL SELECTOR */}
+      {sectionTab === 'ai' && (
+        <div className="space-y-5">
+          <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-3 flex-wrap border-b border-white/[0.06] pb-4">
+              <div>
+                <h2 className="text-[18px] font-medium text-white">
+                  Global AI System Prompt &amp; Free Uncensored Models
+                </h2>
+                <p className="text-[13px] text-[#9CA3AF] mt-0.5">
+                  Add custom system instructions for all chats and lock routing strictly to Free Uncensored models.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={savingRuntime}
+                  onClick={() => void handleToggleUncensoredOnly()}
+                  className={`h-10 px-4 rounded-xl text-[12px] font-semibold border inline-flex items-center gap-2 cursor-pointer ${
+                    uncensoredOnlyInput
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  }`}
+                >
+                  <span>
+                    {uncensoredOnlyInput
+                      ? 'Only Free Uncensored: ON'
+                      : 'Only Free Uncensored: OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingRuntime}
+                  onClick={() => void handleClearCooldowns()}
+                  className="h-10 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${savingRuntime ? 'animate-spin' : ''}`} />
+                  <span>Reset Cooldowns</span>
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveRuntimeConfig(e)} className="space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="block text-[13px] font-medium text-[#E6E6E6]">
+                    Global System Prompt (Applies to Every Chat)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        globalSystemPromptInput.trim()
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-white/[0.06] text-[#9CA3AF] border-white/[0.1]'
+                      }`}
+                    >
+                      {globalSystemPromptInput.trim() ? 'CUSTOM PROMPT ACTIVE' : 'DEFAULT MODE'}
+                    </span>
+                    {globalSystemPromptInput && (
+                      <button
+                        type="button"
+                        onClick={() => setGlobalSystemPromptInput('')}
+                        className="text-[11px] text-red-300 hover:text-red-200 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* 1-Tap Prompt Presets */}
+                <div className="flex flex-wrap gap-2">
+                  {ADMIN_PROMPT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setGlobalSystemPromptInput(preset.prompt)}
+                      className="h-8 px-3 rounded-lg bg-[#151515] hover:bg-[#1989CE]/20 border border-white/[0.08] hover:border-[#1989CE]/40 text-[11.5px] text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3 text-[#60A5FA]" />
+                      <span>{preset.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  rows={5}
+                  maxLength={4000}
+                  value={globalSystemPromptInput}
+                  onChange={(e) => setGlobalSystemPromptInput(e.target.value)}
+                  placeholder="Write your custom global system prompt here (e.g., persona, Hinglish/Hindi tone, zero-disclaimer rules, formatting style)..."
+                  className="w-full p-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y leading-relaxed"
+                />
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <p className="text-[11px] text-[#9CA3AF]">
+                    {globalSystemPromptInput.length}/4000 characters · Auto-injected into every AI response.
+                  </p>
+                  <button
+                    type="submit"
+                    disabled={savingRuntime}
+                    className="h-11 px-6 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-2 cursor-pointer shadow-[0_6px_24px_rgba(25,137,206,0.28)]"
+                  >
+                    {savingRuntime ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    <span>Save &amp; Apply System Prompt Live</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {/* 1-Tap Free Uncensored Model Selector */}
+            <div className="pt-4 border-t border-white/[0.06] space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="text-[15px] font-medium text-white">
+                    Choose Free Uncensored Default Model
+                  </h3>
+                  <p className="text-[12px] text-[#9CA3AF]">
+                    Tap any model below to pin it as the primary route, or keep Auto to cycle across all Free Uncensored models.
+                  </p>
+                </div>
+                <span className="text-[12px] font-mono text-[#60A5FA]">
+                  Active: {forcedModelInput === 'auto' ? 'Auto (All Free Uncensored)' : forcedModelInput}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  disabled={savingRuntime}
+                  onClick={() => void handleQuickSelectModel('auto')}
+                  className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    forcedModelInput === 'auto'
+                      ? 'bg-[#1989CE]/20 border-[#1989CE] text-white'
+                      : 'bg-[#151515] border-white/[0.08] text-[#D1D5DB] hover:border-white/[0.2]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold">Auto Free Uncensored</span>
+                    {forcedModelInput === 'auto' && (
+                      <Check className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#9CA3AF] mt-1">
+                    Cycles across all live Free Uncensored OpenRouter models automatically
+                  </p>
+                </button>
+
+                {(runtimeState?.routes || []).map((route) => {
+                  const selected = forcedModelInput === route.publicId;
+                  return (
+                    <button
+                      key={route.publicId}
+                      type="button"
+                      disabled={savingRuntime || !route.configured}
+                      onClick={() => void handleQuickSelectModel(route.publicId)}
+                      className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-45 ${
+                        selected
+                          ? 'bg-[#1989CE]/20 border-[#1989CE] text-white'
+                          : 'bg-[#151515] border-white/[0.08] text-[#D1D5DB] hover:border-white/[0.2]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-semibold truncate">{route.displayName}</span>
+                        {selected && <Check className="w-4 h-4 text-[#60A5FA] shrink-0" />}
+                      </div>
+                      <p className="text-[11px] text-[#9CA3AF] mt-1">
+                        {route.configured
+                          ? route.coolingSec > 0
+                            ? `Cooldown (${route.coolingSec}s)`
+                            : 'Free Uncensored · Ready'
+                          : 'Provider key missing'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {runtimeFeedback && (
+              <div
+                className={`rounded-xl px-4 py-3 text-[13px] border ${
+                  runtimeFeedback.type === 'ok'
+                    ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-200'
+                    : 'bg-red-950/40 border-red-500/30 text-red-200'
+                }`}
+              >
+                {runtimeFeedback.msg}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 9: SERVER & QUOTA CONTROLS */}
       {sectionTab === 'system' && (
         <div className="space-y-5">
           <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">

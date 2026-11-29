@@ -47,6 +47,7 @@ export interface AdminRuntimeConfig {
   announcement: string;
   forcedModel: string;
   codePowerBoost: boolean;
+  uncensoredOnlyMode: boolean;
   globalSystemPrompt: string;
   banned: Record<string, BanRecord>;
 }
@@ -68,6 +69,7 @@ const DEFAULT_CONFIG: AdminRuntimeConfig = {
   announcement: '',
   forcedModel: 'auto',
   codePowerBoost: true,
+  uncensoredOnlyMode: true,
   globalSystemPrompt: '',
   banned: {},
 };
@@ -115,6 +117,8 @@ function loadAdminConfig(): AdminRuntimeConfig {
             : 'auto',
         codePowerBoost:
           typeof parsed.codePowerBoost === 'boolean' ? parsed.codePowerBoost : true,
+        uncensoredOnlyMode:
+          typeof parsed.uncensoredOnlyMode === 'boolean' ? parsed.uncensoredOnlyMode : true,
         globalSystemPrompt:
           typeof parsed.globalSystemPrompt === 'string'
             ? parsed.globalSystemPrompt.trim().slice(0, 4000)
@@ -177,6 +181,9 @@ export function updateAdminConfig(patch: Partial<AdminRuntimeConfig>): AdminRunt
   }
   if (typeof patch.codePowerBoost === 'boolean') {
     adminConfig.codePowerBoost = patch.codePowerBoost;
+  }
+  if (typeof patch.uncensoredOnlyMode === 'boolean') {
+    adminConfig.uncensoredOnlyMode = patch.uncensoredOnlyMode;
   }
   if (typeof patch.globalSystemPrompt === 'string') {
     adminConfig.globalSystemPrompt = patch.globalSystemPrompt.trim().slice(0, 4000);

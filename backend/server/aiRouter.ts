@@ -65,13 +65,13 @@ const BOILERPLATE_REFUSAL_PATTERNS = [
 ];
 
 const INTERNAL_MODEL_POOL: InternalRoute[] = [
-  // Primary Low-Refusal Open-Weight Frontier & Fast Pool (Nemotron + OpenRouter Live + Groq)
+  // Dedicated Free Uncensored / Open-Weight OpenRouter Pool
   {
     upstreamId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
     provider: 'openrouter',
     publicId: 'future-fuck-apex',
-    displayName: 'Future Fuck Apex',
-    license: 'Open-Weight · 550B Frontier',
+    displayName: 'Future Fuck Apex 550B',
+    license: 'Free Uncensored · 550B',
     tier: 'free-uncensored',
     supportsImages: false,
     priorityStandard: 1,
@@ -83,13 +83,13 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     upstreamId: 'nvidia/nemotron-3.5-lightning:free',
     provider: 'openrouter',
     publicId: 'future-fuck-turbo',
-    displayName: 'Future Fuck Turbo',
-    license: 'Open-Weight · Fast Unfiltered',
+    displayName: 'Future Fuck Lightning',
+    license: 'Free Uncensored · Fast',
     tier: 'free-uncensored',
     supportsImages: false,
     priorityStandard: 2,
-    priorityHigh: 4,
-    priorityCode: 4,
+    priorityHigh: 3,
+    priorityCode: 2,
     priorityPrompt: 2,
   },
   {
@@ -97,8 +97,8 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     provider: 'openrouter',
     publicId: 'future-fuck-reasoner',
     displayName: 'Future Fuck Reasoner',
-    license: 'Open-Weight · Deep Reasoner',
-    tier: 'reasoning',
+    license: 'Free Uncensored · 30B',
+    tier: 'free-uncensored',
     supportsImages: false,
     priorityStandard: 3,
     priorityHigh: 2,
@@ -109,13 +109,13 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     upstreamId: 'recursive/flint-v1.0:free',
     provider: 'openrouter',
     publicId: 'future-fuck-flint',
-    displayName: 'Future Fuck Raw',
-    license: 'Open-Weight · Unfiltered',
+    displayName: 'Future Fuck Flint Raw',
+    license: 'Free Uncensored · Open-Weight',
     tier: 'free-uncensored',
     supportsImages: false,
     priorityStandard: 4,
-    priorityHigh: 5,
-    priorityCode: 6,
+    priorityHigh: 4,
+    priorityCode: 4,
     priorityPrompt: 4,
   },
   {
@@ -123,132 +123,106 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     provider: 'openrouter',
     publicId: 'future-fuck-particle',
     displayName: 'Future Fuck Particle',
-    license: 'Open-Weight · Uncensored',
+    license: 'Free Uncensored · Direct',
     tier: 'free-uncensored',
     supportsImages: false,
     priorityStandard: 5,
-    priorityHigh: 6,
-    priorityCode: 7,
-    priorityPrompt: 5,
-  },
-  {
-    upstreamId: 'llama-3.3-70b-versatile',
-    provider: 'groq',
-    publicId: 'future-fuck-flash',
-    displayName: 'Future Fuck Flash',
-    license: 'Open-Weight · High Speed',
-    tier: 'free-fast',
-    supportsImages: false,
-    priorityStandard: 6,
-    priorityHigh: 7,
-    priorityCode: 2,
-    priorityPrompt: 6,
-  },
-  {
-    upstreamId: 'qwen/qwen3-32b',
-    provider: 'groq',
-    publicId: 'future-fuck-logic',
-    displayName: 'Future Fuck Logic',
-    license: 'Apache 2.0 · Fast Reasoner',
-    tier: 'reasoning',
-    supportsImages: false,
-    priorityStandard: 7,
-    priorityHigh: 3,
+    priorityHigh: 5,
     priorityCode: 5,
-    priorityPrompt: 7,
+    priorityPrompt: 5,
   },
   {
     upstreamId: 'nvidia/nemotron-3.5-super-vl:free',
     provider: 'openrouter',
     publicId: 'future-fuck-vision-open',
     displayName: 'Future Fuck Vision Open',
-    license: 'Open-Weight · Multimodal',
+    license: 'Free Uncensored · Vision',
     tier: 'free-uncensored',
     supportsImages: true,
-    priorityStandard: 8,
-    priorityHigh: 8,
-    priorityCode: 8,
-    priorityPrompt: 8,
+    priorityStandard: 6,
+    priorityHigh: 6,
+    priorityCode: 6,
+    priorityPrompt: 6,
   },
   {
-    upstreamId: 'google/gemma-4-31b-it:free',
+    upstreamId: 'liquid/lfm-3-1.7b:free',
     provider: 'openrouter',
-    publicId: 'future-fuck-uncensored-pro',
-    displayName: 'Future Fuck 1.5 Pro',
-    license: 'Open-Weight · 31B',
+    publicId: 'future-fuck-spark',
+    displayName: 'Future Fuck Spark',
+    license: 'Free Uncensored · Instant',
     tier: 'free-uncensored',
     supportsImages: false,
-    priorityStandard: 9,
-    priorityHigh: 9,
-    priorityCode: 9,
-    priorityPrompt: 9,
-  },
-  {
-    upstreamId: 'google/gemma-4-26b-a4b-it:free',
-    provider: 'openrouter',
-    publicId: 'future-fuck-moe',
-    displayName: 'Future Fuck MoE',
-    license: 'Open-Weight · MoE',
-    tier: 'coding',
-    supportsImages: false,
-    priorityStandard: 10,
-    priorityHigh: 10,
-    priorityCode: 10,
-    priorityPrompt: 10,
-  },
-  {
-    upstreamId: 'llama-3.1-8b-instant',
-    provider: 'groq',
-    publicId: 'future-fuck-instant',
-    displayName: 'Future Fuck Instant',
-    license: 'Open-Weight · Instant',
-    tier: 'free-fast',
-    supportsImages: false,
-    priorityStandard: 11,
-    priorityHigh: 12,
-    priorityCode: 11,
-    priorityPrompt: 11,
+    priorityStandard: 7,
+    priorityHigh: 7,
+    priorityCode: 7,
+    priorityPrompt: 7,
   },
   {
     upstreamId: 'openrouter/free',
     provider: 'openrouter',
     publicId: 'future-fuck-uncensored',
-    displayName: 'Future Fuck 1.0 Auto',
-    license: 'OpenRouter · Auto Free',
+    displayName: 'Future Fuck Auto Free',
+    license: 'Free Uncensored · Router',
     tier: 'free-uncensored',
     supportsImages: false,
-    priorityStandard: 12,
-    priorityHigh: 11,
-    priorityCode: 12,
-    priorityPrompt: 12,
+    priorityStandard: 8,
+    priorityHigh: 8,
+    priorityCode: 8,
+    priorityPrompt: 8,
   },
 
-  // Multimodal & Deep Reasoning Continuity Pool (Gemini Fallback with BLOCK_NONE)
+  // Secondary Speed / Multimodal Continuity (Only used if Uncensored-Only Mode is OFF or OpenRouter key absent)
+  {
+    upstreamId: 'llama-3.3-70b-versatile',
+    provider: 'groq',
+    publicId: 'future-fuck-flash',
+    displayName: 'Future Fuck Flash',
+    license: 'Fallback · High Speed',
+    tier: 'free-fast',
+    supportsImages: false,
+    priorityStandard: 20,
+    priorityHigh: 21,
+    priorityCode: 20,
+    priorityPrompt: 20,
+  },
+  {
+    upstreamId: 'qwen/qwen3-32b',
+    provider: 'groq',
+    publicId: 'future-fuck-logic',
+    displayName: 'Future Fuck Logic',
+    license: 'Fallback · Reasoner',
+    tier: 'reasoning',
+    supportsImages: false,
+    priorityStandard: 21,
+    priorityHigh: 20,
+    priorityCode: 21,
+    priorityPrompt: 21,
+  },
   {
     upstreamId: 'gemini-4-hydrogen',
     provider: 'gemini',
     publicId: 'future-fuck-vision',
     displayName: 'Future Fuck Vision',
-    license: 'Core Engine · Multimodal',
+    license: 'Fallback · Multimodal',
     tier: 'free-fast',
     supportsImages: true,
-    priorityStandard: 13,
-    priorityHigh: 14,
-    priorityCode: 13,
-    priorityPrompt: 13,
+    priorityStandard: 22,
+    priorityHigh: 23,
+    priorityCode: 22,
+    priorityPrompt: 22,
   },
   {
     upstreamId: 'gemini-4-carbon',
     provider: 'gemini',
     publicId: 'future-fuck-vision-pro',
     displayName: 'Future Fuck Vision Pro',
-    license: 'Core Engine · Multimodal',
+    license: 'Fallback · Multimodal',
     tier: 'reasoning',
     supportsImages: true,
-    priorityStandard: 14,
-    priorityHigh: 13,
-    priorityCode: 14,
-    priorityPrompt: 14,
+    priorityStandard: 23,
+    priorityHigh: 22,
+    priorityCode: 23,
+    priorityPrompt: 23,
   },
 ];
 
@@ -270,18 +244,31 @@ async function fetchLiveOpenRouterFreeIds(signal?: AbortSignal): Promise<string[
     const json = (await res.json()) as { data?: Array<{ id?: string }> };
     const ids = (json.data || [])
       .map((m) => String(m.id || ''))
-      .filter((id) => id === 'openrouter/free' || id.endsWith(':free'))
+      .filter((id) => {
+        if (id !== 'openrouter/free' && !id.endsWith(':free')) return false;
+        // Skip heavily censored/preachy corporate free models
+        const lower = id.toLowerCase();
+        if (
+          lower.startsWith('baidu/') ||
+          lower.startsWith('google/gemma') ||
+          lower.startsWith('openai/') ||
+          lower.startsWith('anthropic/')
+        ) {
+          return false;
+        }
+        return true;
+      })
       .sort((a, b) => {
-        const rank = (id: string) =>
-          id.startsWith('nvidia/')
-            ? 0
-            : id.startsWith('google/')
-              ? 1
-              : id.startsWith('baidu/')
-                ? 4
-                : id === 'openrouter/free'
-                  ? 3
-                  : 2;
+        const rank = (id: string) => {
+          const lower = id.toLowerCase();
+          if (lower.includes('dolphin') || lower.includes('uncensored') || lower.includes('abliterated'))
+            return -1;
+          if (lower.startsWith('nvidia/')) return 0;
+          if (lower.startsWith('recursive/') || lower.startsWith('particle-ai/')) return 1;
+          if (lower.startsWith('nousresearch/') || lower.startsWith('cognitivecomputations/')) return 1;
+          if (lower === 'openrouter/free') return 3;
+          return 2;
+        };
         return rank(a) - rank(b);
       });
     if (ids.length > 0) {
@@ -308,21 +295,29 @@ function isProviderConfigured(provider: InternalProvider): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
 }
 
+function getPreferredPool(): InternalRoute[] {
+  const uncensoredOnly = getAdminConfig().uncensoredOnlyMode;
+  if (uncensoredOnly && isProviderConfigured('openrouter')) {
+    return INTERNAL_MODEL_POOL.filter((r) => r.tier === 'free-uncensored');
+  }
+  return INTERNAL_MODEL_POOL;
+}
+
 export function getActiveRoutesCount(): number {
-  return INTERNAL_MODEL_POOL.filter((r) => isProviderConfigured(r.provider)).length;
+  return getPreferredPool().filter((r) => isProviderConfigured(r.provider)).length;
 }
 
 export function getPublicModels() {
-  return INTERNAL_MODEL_POOL.filter((r) => r.provider !== 'gemini' || isProviderConfigured(r.provider)).map(
-    (r) => ({
+  return getPreferredPool()
+    .filter((r) => r.provider !== 'gemini' || isProviderConfigured(r.provider))
+    .map((r) => ({
       id: r.publicId,
       displayName: r.displayName,
       license: r.license,
       tier: r.tier,
       supportsImages: r.supportsImages,
       active: isProviderConfigured(r.provider),
-    })
-  );
+    }));
 }
 
 function isRouteCoolingDown(route: InternalRoute): boolean {
@@ -348,7 +343,7 @@ export function clearAllRouteCooldowns(): number {
 
 export function getRouteHealthSnapshot() {
   const now = Date.now();
-  return INTERNAL_MODEL_POOL.map((r) => {
+  return getPreferredPool().map((r) => {
     const key = `${r.provider}:${r.upstreamId}`;
     const until = cooldowns.get(key) ?? 0;
     const coolingSec = until > now ? Math.ceil((until - now) / 1000) : 0;
@@ -368,10 +363,18 @@ function selectCandidateRoutes(
   hasImageAttachment: boolean,
   preferredModel: string
 ): InternalRoute[] {
-  const configuredRoutes = INTERNAL_MODEL_POOL.filter((r) => isProviderConfigured(r.provider));
-  const compatibleRoutes = hasImageAttachment
+  const pool = getPreferredPool();
+  const configuredRoutes = pool.filter((r) => isProviderConfigured(r.provider));
+  let compatibleRoutes = hasImageAttachment
     ? configuredRoutes.filter((r) => r.supportsImages)
     : configuredRoutes;
+
+  // For image attachments, if no openrouter vision route is available, allow configured vision fallback
+  if (hasImageAttachment && compatibleRoutes.length === 0) {
+    compatibleRoutes = INTERNAL_MODEL_POOL.filter(
+      (r) => r.supportsImages && isProviderConfigured(r.provider)
+    );
+  }
 
   const getRank = (r: InternalRoute): number => {
     if (taskMode === 'code') return r.priorityCode;
