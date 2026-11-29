@@ -3,7 +3,7 @@ export type ThinkingMode = 'standard' | 'high';
 export type TaskMode = 'chat' | 'code' | 'prompt';
 export type ResponseStyle = 'direct' | 'balanced' | 'creative';
 export type PromptCategory = 'General' | 'Engineering' | 'Research' | 'Creative';
-export type WorkspaceTab = 'chat' | 'reasoning' | 'models' | 'library';
+export type WorkspaceTab = 'chat' | 'reasoning' | 'models' | 'library' | 'premium' | 'admin';
 
 export const SCHEMA_LIMITS = {
   ID_MAX: 128,
@@ -20,15 +20,115 @@ export const SCHEMA_LIMITS = {
   MAX_MESSAGES_PER_THREAD: 500,
 } as const;
 
+export interface PremiumStatusSummary {
+  serverNowMs: number;
+  active: boolean;
+  status: 'ACTIVE' | 'EXPIRED' | 'NONE';
+  planId?: string;
+  planName?: string;
+  activatedAtMs?: number;
+  expiresAtMs?: number;
+  remainingMs: number;
+}
+
 export interface QuotaStatus {
   limit: number;
   used: number;
   remaining: number;
   resetsAtUtc: string;
   activeRoutesCount: number;
+  authenticated?: boolean;
+  isAdmin?: boolean;
+  premium?: PremiumStatusSummary;
+  serverNowMs?: number;
   maintenance?: boolean;
   maintenanceMessage?: string;
   announcement?: string;
+  banned?: boolean;
+  banReason?: string;
+}
+
+export interface PaymentSettings {
+  id: 'global';
+  upiId: string;
+  merchantName: string;
+  qrImageData: string;
+  instructions: string;
+  paymentsEnabled: boolean;
+  updatedBy: string;
+  updatedAtMs: number;
+}
+
+export interface PremiumPlan {
+  id: string;
+  name: string;
+  priceInr: number;
+  durationMinutes: number;
+  description: string;
+  sortOrder: number;
+  active: boolean;
+  updatedAtMs: number;
+}
+
+export type PaymentRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface PaymentRequest {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  planId: string;
+  planName: string;
+  amount: number;
+  durationMinutes: number;
+  utr: string;
+  screenshotData: string;
+  status: PaymentRequestStatus;
+  rejectionReason: string;
+  reviewedBy: string;
+  submittedAtMs: number;
+  reviewedAtMs?: number;
+  activatedAtMs?: number;
+  expiresAtMs?: number;
+}
+
+export interface UserSubscription {
+  userId: string;
+  userEmail: string;
+  planId: string;
+  planName: string;
+  status: 'ACTIVE' | 'EXPIRED';
+  requestId: string;
+  activatedAtMs: number;
+  expiresAtMs: number;
+  approvedBy: string;
+  entitlementToken: string;
+  updatedAtMs: number;
+}
+
+export interface PaymentHistoryItem {
+  id: string;
+  requestId: string;
+  userId: string;
+  userEmail: string;
+  planId: string;
+  planName: string;
+  amount: number;
+  durationMinutes: number;
+  utr: string;
+  status: 'APPROVED' | 'REJECTED';
+  remarks: string;
+  reviewedBy: string;
+  createdAtMs: number;
+}
+
+export interface AdminLogItem {
+  id: string;
+  action: string;
+  actorEmail: string;
+  targetId: string;
+  detail: string;
+  createdAtMs: number;
 }
 
 export interface RoutedModelInfo {

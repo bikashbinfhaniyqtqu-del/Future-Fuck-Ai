@@ -94,6 +94,35 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;');
 }
 
+export async function notifyAdminsSecurityAlert(title: string, details: string): Promise<void> {
+  const token = getBotToken();
+  const admins = getAllowedAdminIds();
+  if (!token || admins.size === 0) return;
+
+  const text = [
+    `🚨 <b>${escapeHtml(title)}</b>`,
+    '',
+    escapeHtml(details).slice(0, 1200),
+    '',
+    `<i>Time: ${escapeHtml(new Date().toISOString())}</i>`,
+  ].join('\n');
+
+  await Promise.all(
+    [...admins].map((chatId) =>
+      fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        }),
+      }).catch(() => {})
+    )
+  );
+}
+
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);

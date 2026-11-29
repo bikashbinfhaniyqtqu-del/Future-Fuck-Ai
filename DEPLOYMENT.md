@@ -39,8 +39,9 @@ This application is architected for a split production deployment:
    - **Framework Preset**: `Vite`
    - **Build Command**: `npm run build`
    - **Output Directory**: `dist`
-3. Add the following **Environment Variable** in Vercel:
+3. Add the following **Environment Variables** in Vercel:
    - `VITE_API_BASE_URL` = your Render backend URL without a trailing slash (e.g. `https://uncensored-ai-backend.onrender.com`)
+   - `VITE_ALLOWED_HOSTS` = your exact Vercel hostname (e.g. `uncensored-ai.vercel.app`) to block unauthorized UI clones on third-party domains
 4. Click **Deploy** and copy your live Vercel URL (e.g. `https://uncensored-ai.vercel.app`).
 
 ---

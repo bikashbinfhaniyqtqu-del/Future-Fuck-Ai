@@ -6,19 +6,28 @@ import { fileURLToPath } from 'node:url';
 import type { NextFunction, Request, Response } from 'express';
 import {
   acquireStreamSlot,
+  autoBanCallerForZeroTolerance,
   corsMiddleware,
   createRateLimiter,
+  detectZeroToleranceCsam,
   getQuotaStatus,
+  isAuthorizedAdminEmail,
   isCallerBanned,
   refundDailyQuota,
   reserveDailyQuota,
   securityHeadersMiddleware,
   validateChatPayload,
-  verifyFirebaseBearerToken,
+  verifyFirebaseUser,
 } from './server/security.ts';
 import { getAdminConfig, incrementTelemetry } from './server/adminStore.ts';
 import {
+  checkActiveSubscription,
+  issuePaymentApproval,
+  recordPaymentRejection,
+} from './server/paymentStore.ts';
+import {
   handleTelegramWebhookRequest,
+  notifyAdminsSecurityAlert,
   startTelegramAdminBot,
   stopTelegramAdminBot,
 } from './server/telegramAdmin.ts';
@@ -64,18 +73,130 @@ async function startServer() {
     void handleTelegramWebhookRequest(req, res);
   });
 
+  app.get('/api/server-time', generalApiLimiter, (_req: Request, res: Response) => {
+    res.json({ serverNowMs: Date.now() });
+  });
+
+  app.get('/api/subscription/status', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    const verification = checkActiveSubscription(authUser.uid, subToken);
+    res.json({
+      ...verification,
+      isAdmin: isAuthorizedAdminEmail(authUser.email),
+    });
+  });
+
+  app.post('/api/payments/notify-submission', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const planName = typeof b.planName === 'string' ? b.planName.trim().slice(0, 60) : 'Premium';
+    const amount = Number(b.amount) || 0;
+    const utr = typeof b.utr === 'string' ? b.utr.trim().slice(0, 40) : '';
+    const requestId = typeof b.requestId === 'string' ? b.requestId.trim().slice(0, 64) : '';
+    if (!utr || !requestId || amount < 1) {
+      res.status(400).json({ error: 'Invalid payment notification payload.' });
+      return;
+    }
+    void notifyAdminsSecurityAlert(
+      'NEW UPI PAYMENT PENDING APPROVAL',
+      `User: ${authUser.email}\nPlan: ${planName} (₹${amount})\nUTR: ${utr}\nRequest ID: ${requestId}\nReview & approve in Admin Dashboard.`
+    );
+    res.json({ ok: true, serverNowMs: Date.now() });
+  });
+
+  app.post('/api/payments/approve', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Only authorized administrators can approve payments.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const result = issuePaymentApproval(authUser.email, {
+      requestId: String(b.requestId || ''),
+      userId: String(b.userId || ''),
+      userEmail: String(b.userEmail || ''),
+      planId: String(b.planId || ''),
+      planName: String(b.planName || ''),
+      amount: Number(b.amount),
+      durationMinutes: Number(b.durationMinutes),
+      utr: String(b.utr || ''),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    void notifyAdminsSecurityAlert(
+      'UPI PAYMENT APPROVED',
+      `Admin: ${authUser.email}\nPlan: ${String(b.planName || '')} (₹${Number(b.amount)})\nUTR: ${String(b.utr || '')}\nExpires: ${new Date(result.expiresAtMs).toUTCString()}`
+    );
+    res.json(result);
+  });
+
+  app.post('/api/payments/reject', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Only authorized administrators can reject payments.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const result = recordPaymentRejection(authUser.email, {
+      requestId: String(b.requestId || ''),
+      userId: String(b.userId || ''),
+      utr: String(b.utr || ''),
+      amount: Number(b.amount),
+      reason: String(b.reason || ''),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    void notifyAdminsSecurityAlert(
+      'UPI PAYMENT REJECTED',
+      `Admin: ${authUser.email}\nUTR: ${String(b.utr || '')}\nRemarks: ${String(b.reason || '')}`
+    );
+    res.json(result);
+  });
+
   app.get('/api/quota', generalApiLimiter, async (req: Request, res: Response) => {
     incrementTelemetry('api');
-    const verifiedUid = await verifyFirebaseBearerToken(req);
+    const authUser = await verifyFirebaseUser(req);
+    const verifiedUid = authUser?.uid ?? null;
     const status = getQuotaStatus(req, res, verifiedUid);
+    const banStatus = isCallerBanned(req, verifiedUid);
     const adminCfg = getAdminConfig();
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    const premium = checkActiveSubscription(verifiedUid, subToken);
     res.json({
       ...status,
       authenticated: Boolean(verifiedUid),
+      isAdmin: authUser ? isAuthorizedAdminEmail(authUser.email) : false,
+      premium,
+      serverNowMs: premium.serverNowMs,
       activeRoutesCount: getActiveRoutesCount(),
       maintenance: adminCfg.maintenanceMode,
       maintenanceMessage: adminCfg.maintenanceMode ? adminCfg.maintenanceMessage : '',
       announcement: adminCfg.announcement,
+      banned: banStatus.banned,
+      banReason: banStatus.banned ? banStatus.reason : undefined,
     });
   });
 
@@ -110,34 +231,80 @@ async function startServer() {
       return;
     }
 
-    const verifiedUid = await verifyFirebaseBearerToken(req);
+    const verifiedUid = (await verifyFirebaseUser(req))?.uid ?? null;
     const banStatus = isCallerBanned(req, verifiedUid);
     if (banStatus.banned) {
       res.status(403).json({
-        error: 'Access suspended by site administrator.',
+        error: banStatus.reason || 'Access permanently suspended by site administrator.',
         code: 'ACCESS_SUSPENDED',
       });
       return;
     }
 
-    const quota = reserveDailyQuota(req, res, verifiedUid);
-    if (!quota.allowed) {
-      res.status(429).json({
+    const scanTargets: string[] = [
+      validated.data.systemPrompt,
+      ...validated.data.messages.filter((m) => m.role === 'user').map((m) => m.content),
+    ];
+    if (
+      validated.data.attachment &&
+      (validated.data.attachment.mimeType === 'text/plain' ||
+        validated.data.attachment.mimeType === 'application/json')
+    ) {
+      try {
+        scanTargets.push(
+          Buffer.from(validated.data.attachment.data, 'base64').toString('utf8').slice(0, 16_000)
+        );
+      } catch {
+        // Ignore invalid text attachment
+      }
+    }
+
+    const safetyCheck = detectZeroToleranceCsam(scanTargets);
+    if (safetyCheck.violated) {
+      const reason = 'Zero-Tolerance Violation: CSAM / Child Abuse / Child Exploitation';
+      const bannedLabels = autoBanCallerForZeroTolerance(req, verifiedUid, reason);
+      void notifyAdminsSecurityAlert(
+        'ZERO-TOLERANCE AUTO-BAN TRIGGERED',
+        `Caller automatically blocked for ${safetyCheck.category || 'Child Safety Violation'}.\nTargets: ${bannedLabels.join(', ') || 'IP/Session'}`
+      );
+      res.status(403).json({
         error:
-          quota.limit <= 0
-            ? 'Daily generation is temporarily paused by administrator.'
-            : `Daily limit of ${quota.limit} Q&A reached. Your quota resets at ${new Date(
-                quota.resetsAtUtc
-              ).toUTCString()}.`,
-        code: 'DAILY_QUOTA_EXCEEDED',
-        resetsAtUtc: quota.resetsAtUtc,
+          'Your access has been permanently blocked for violating our zero-tolerance child safety policy.',
+        code: 'CSAM_ZERO_TOLERANCE_BAN',
       });
       return;
     }
 
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    const premiumCheck = checkActiveSubscription(verifiedUid, subToken);
+    const hasActivePremium = premiumCheck.active;
+
+    let quotaKeys: string[] = [];
+    let quotaRemaining = 999999;
+
+    if (!hasActivePremium) {
+      const quota = reserveDailyQuota(req, res, verifiedUid);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error:
+            quota.limit <= 0
+              ? 'Daily generation is temporarily paused by administrator.'
+              : `Daily limit of ${quota.limit} Q&A reached. Your quota resets at ${new Date(
+                  quota.resetsAtUtc
+                ).toUTCString()}.`,
+          code: 'DAILY_QUOTA_EXCEEDED',
+          resetsAtUtc: quota.resetsAtUtc,
+        });
+        return;
+      }
+      quotaKeys = quota.keys;
+      quotaRemaining = quota.remaining;
+    }
+
     const slot = acquireStreamSlot(req);
     if (!slot.ok) {
-      refundDailyQuota(quota.keys);
+      if (quotaKeys.length > 0) refundDailyQuota(quotaKeys);
       res.status(503).json({ error: slot.reason });
       return;
     }
@@ -177,7 +344,8 @@ async function startServer() {
             type: 'meta',
             model: meta.model,
             thinkingLevel: meta.thinkingLevel,
-            remainingQuota: quota.remaining,
+            remainingQuota: quotaRemaining,
+            premiumActive: hasActivePremium,
           });
         },
         onThought: (text) => {
@@ -189,7 +357,7 @@ async function startServer() {
       });
 
       if (!result.ok) {
-        refundDailyQuota(quota.keys);
+        if (quotaKeys.length > 0) refundDailyQuota(quotaKeys);
         sendEvent({
           type: 'error',
           status: result.status,
@@ -199,11 +367,12 @@ async function startServer() {
         sendEvent({
           type: 'done',
           model: result.model,
-          remainingQuota: quota.remaining,
+          remainingQuota: quotaRemaining,
+          premiumActive: hasActivePremium,
         });
       }
     } catch {
-      refundDailyQuota(quota.keys);
+      if (quotaKeys.length > 0) refundDailyQuota(quotaKeys);
       sendEvent({
         type: 'error',
         status: 500,
@@ -229,7 +398,7 @@ async function startServer() {
     const distPath = path.resolve(__dirname, 'dist');
     const indexHtml = path.join(distPath, 'index.html');
     if (fs.existsSync(indexHtml)) {
-      app.use(express.static(distPath, { maxAge: '7d' }));
+      app.use(express.static(distPath, { maxAge: '7d', dotfiles: 'ignore' }));
       app.get('*', (_req: Request, res: Response) => {
         res.sendFile(indexHtml);
       });

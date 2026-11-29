@@ -1,7 +1,9 @@
 {
-  "name": "uncensored-ai",
+  "name": "future-fuck-ai",
   "private": true,
   "version": "1.0.0",
+  "author": "Bikash Bindhani <bindhanibikash71@gmail.com>",
+  "license": "PROPRIETARY",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"

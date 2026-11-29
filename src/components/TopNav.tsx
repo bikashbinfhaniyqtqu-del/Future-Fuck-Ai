@@ -13,13 +13,16 @@ interface TopNavProps {
   authLoading: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
+  isAdmin?: boolean;
+  isPremiumActive?: boolean;
 }
 
-const NAV_ITEMS: { id: WorkspaceTab; label: string }[] = [
+const BASE_NAV_ITEMS: { id: WorkspaceTab; label: string }[] = [
   { id: 'chat', label: 'Chat' },
   { id: 'reasoning', label: 'Reasoning' },
   { id: 'models', label: 'Models' },
   { id: 'library', label: 'Library' },
+  { id: 'premium', label: 'Premium' },
 ];
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -30,9 +33,15 @@ export const TopNav: React.FC<TopNavProps> = ({
   authLoading,
   onSignIn,
   onSignOut,
+  isAdmin = false,
+  isPremiumActive = false,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const navItems = isAdmin
+    ? [...BASE_NAV_ITEMS, { id: 'admin' as WorkspaceTab, label: 'Admin' }]
+    : BASE_NAV_ITEMS;
 
   useEffect(() => {
     function handleOutside(event: MouseEvent) {
@@ -72,20 +81,23 @@ export const TopNav: React.FC<TopNavProps> = ({
         </button>
       </div>
 
-      {/* Zone 2: 4 concise single-line navigation links with gliding spring underline */}
-      <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
-        {NAV_ITEMS.map((item) => {
+      {/* Zone 2: navigation links with gliding spring underline */}
+      <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6">
+        {navItems.map((item) => {
           const active = activeTab === item.id;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`relative py-2 text-[14px] font-medium whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer ${
+              className={`relative py-2 text-[14px] font-medium whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer inline-flex items-center gap-1.5 ${
                 active ? 'text-white' : 'text-[#9CA3AF] hover:text-[#F2F2F2]'
               }`}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {item.id === 'premium' && isPremiumActive && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              )}
               {active && (
                 <motion.span
                   layoutId="topnav-active-indicator"

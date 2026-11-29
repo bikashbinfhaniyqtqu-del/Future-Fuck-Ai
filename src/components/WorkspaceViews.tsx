@@ -83,8 +83,8 @@ export const ReasoningLabView: React.FC<{
         </h1>
         <p className="text-[16px] leading-relaxed text-[#E6E6E6]">
           Complex engineering, mathematical verification, and architectural synthesis routed across{' '}
-          <span className="text-white font-medium">open-source reasoning models</span> with deep
-          step-by-step analysis.
+          <span className="text-white font-medium">deep reasoning engines</span> with step-by-step
+          analysis.
         </p>
       </div>
 
@@ -109,7 +109,7 @@ export const ReasoningLabView: React.FC<{
             </div>
 
             <div className="pt-2 flex items-center justify-between border-t border-white/[0.06]">
-              <span className="text-[12px] text-[#9CA3AF]">Open-Source Reasoner</span>
+              <span className="text-[12px] text-[#9CA3AF]">Deep Reasoner</span>
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.02 }}
@@ -179,7 +179,7 @@ export const ModelsView: React.FC<{
       bestFor:
         'Automatically detects your request—unfiltered chat, full-stack code generation, or master prompt engineering—and routes across the Future Fuck model pool with refusal-shield failover.',
       latency: 'Low-latency with zero-downtime route switching',
-      outputPolicy: 'Daily Q&A quota enforced · Open-Source Stack',
+      outputPolicy: 'Daily Q&A quota enforced · Proprietary Engine',
       icon: Zap,
     },
     {
@@ -200,10 +200,10 @@ export const ModelsView: React.FC<{
     <div className="max-w-[1040px] mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-7 sm:space-y-10">
       <div className="max-w-2xl space-y-3">
         <h1 className="text-[28px] sm:text-[36px] leading-[1.11] font-normal text-white text-balance">
-          Open-Source Model Pool
+          Future Fuck Model Pool
         </h1>
         <p className="text-[16px] leading-relaxed text-[#E6E6E6]">
-          Requests automatically route across open-weight uncensored models with live
+          Requests automatically route across Future Fuck uncensored engines with live
           circuit-breaker and refusal-shield failover so your workspace never stalls.
         </p>
       </div>
@@ -243,7 +243,7 @@ export const ModelsView: React.FC<{
                     <dd className="text-[#E6E6E6] text-right">{m.latency}</dd>
                   </div>
                   <div className="flex justify-between gap-4">
-                    <dt className="text-[#9CA3AF]">Open-Source Policy</dt>
+                    <dt className="text-[#9CA3AF]">License &amp; Policy</dt>
                     <dd className="text-[#E6E6E6] text-right">{m.outputPolicy}</dd>
                   </div>
                   <div className="pt-2 border-t border-white/[0.06]">
@@ -665,7 +665,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       onChange={(e) => setRecommendedMode(e.target.value as ThinkingMode)}
                       className="w-full h-11 px-3 rounded-[16px] bg-black border border-white/10 text-[14px] text-white outline-none focus:border-[#1989CE]"
                     >
-                      <option value="high">Deep Thinking (Open-Source)</option>
+                      <option value="high">Deep Thinking (Reasoning)</option>
                       <option value="standard">Auto Free (Uncensored)</option>
                     </select>
                   </div>

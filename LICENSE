@@ -1,21 +1,29 @@
-MIT License
+PROPRIETARY SOFTWARE LICENSE — ALL RIGHTS RESERVED
 
-Copyright (c) 2026 Uncensored AI Contributors
+Copyright (c) 2026 Bikash Bindhani (bindhanibikash71@gmail.com)
+All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+STRICT NO-CLONING & NO-REDISTRIBUTION NOTICE
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This software, including all source code, backend routing logic, user interface
+designs, visual assets, documentation, configuration files, and compiled
+artifacts (collectively, the "Software"), is the exclusive proprietary property
+of Bikash Bindhani.
+
+NO PERMISSION IS GRANTED to clone, fork, copy, mirror, scrape, download for
+rehosting, modify, merge, publish, distribute, sublicense, sell, or deploy any
+portion of the Software—in source or compiled form—without PRIOR WRITTEN
+PERMISSION signed/authorized directly by the owner.
+
+TO REQUEST CLONING OR LICENSING PERMISSION:
+You MUST email the owner before cloning, copying, or deploying this project:
+
+  Owner / Lead Developer : Bikash Bindhani
+  Permission Contact     : bindhanibikash71@gmail.com
+
+Any unauthorized clone, fork, mirror, or deployment without written approval
+from bindhanibikash71@gmail.com constitutes copyright infringement and will be
+subject to immediate DMCA takedown and legal action.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED.

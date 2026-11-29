@@ -376,7 +376,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                 </span>
                 <span>
                   {isDeepThinking
-                    ? 'Reasoning deeply across open-source engines...'
+                    ? 'Reasoning deeply across Future Fuck engines...'
                     : 'Generating uncensored response...'}
                 </span>
               </div>

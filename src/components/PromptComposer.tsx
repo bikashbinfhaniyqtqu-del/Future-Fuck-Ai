@@ -80,6 +80,8 @@ interface PromptComposerProps {
   attachment: AttachmentPreview | null;
   onChangeAttachment: (att: AttachmentPreview | null) => void;
   quota?: QuotaStatus | null;
+  isPremiumActive?: boolean;
+  onOpenPremium?: () => void;
   heroLayout?: boolean;
 }
 
@@ -100,6 +102,8 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
   attachment,
   onChangeAttachment,
   quota,
+  isPremiumActive = false,
+  onOpenPremium,
   heroLayout = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -111,8 +115,9 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
     FOCUS_PRESETS.find((p) => p.instruction === systemPrompt) ||
     (systemPrompt.trim() ? { id: 'custom', label: 'Custom Focus', instruction: systemPrompt } : FOCUS_PRESETS[0]);
 
+  const effectivePremium = Boolean(isPremiumActive || quota?.premium?.active);
   const isMaintenance = Boolean(quota?.maintenance);
-  const isQuotaExhausted = quota !== null && quota !== undefined && quota.remaining <= 0;
+  const isQuotaExhausted = !effectivePremium && quota !== null && quota !== undefined && quota.remaining <= 0;
   const pillLayoutId = heroLayout ? 'thinking-pill-hero' : 'thinking-pill-chat';
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -434,17 +439,40 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
 
             {/* Daily Quota & Primary Send / Stop Pill Action */}
             <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 pt-0.5 sm:pt-0 border-t border-white/[0.05] sm:border-t-0">
-              {quota ? (
+              {effectivePremium ? (
+                <button
+                  type="button"
+                  onClick={onOpenPremium}
+                  className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 tabular-nums truncate cursor-pointer"
+                >
+                  Premium · Unlimited Q&amp;A
+                </button>
+              ) : quota ? (
                 <span
                   className={`text-[11px] tabular-nums truncate ${
                     isMaintenance || isQuotaExhausted ? 'text-amber-400' : 'text-[#9CA3AF]'
                   }`}
                 >
-                  {isMaintenance
-                    ? 'Maintenance active'
-                    : isQuotaExhausted
-                      ? `0/${quota.limit} daily Q&A left · Resets 00:00 UTC`
-                      : `${quota.remaining}/${quota.limit} daily Q&A left`}
+                  {isMaintenance ? (
+                    'Maintenance active'
+                  ) : isQuotaExhausted ? (
+                    <>
+                      0/{quota.limit} left ·{' '}
+                      {onOpenPremium ? (
+                        <button
+                          type="button"
+                          onClick={onOpenPremium}
+                          className="underline text-[#60A5FA] hover:text-white cursor-pointer"
+                        >
+                          Upgrade Premium
+                        </button>
+                      ) : (
+                        'Resets 00:00 UTC'
+                      )}
+                    </>
+                  ) : (
+                    `${quota.remaining}/${quota.limit} daily Q&A left`
+                  )}
                 </span>
               ) : (
                 <span />

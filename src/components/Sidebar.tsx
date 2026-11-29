@@ -18,6 +18,7 @@ interface SidebarProps {
   onSignIn: () => void;
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
+  isAdmin?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -34,6 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignIn,
   activeTab,
   onSelectTab,
+  isAdmin = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | 'high' | 'standard'>('all');
@@ -191,8 +193,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="fixed lg:static inset-y-0 left-0 w-[272px] max-w-[85vw] shrink-0 bg-[#060606] border-r border-white/[0.06] flex flex-col z-40 overscroll-contain"
           >
             {/* Mobile nav shortcuts */}
-            <div className="flex md:hidden items-center gap-1 p-3 border-b border-white/[0.06]">
-              {(['chat', 'reasoning', 'models', 'library'] as WorkspaceTab[]).map((tab) => (
+            <div className="flex md:hidden flex-wrap items-center gap-1 p-3 border-b border-white/[0.06]">
+              {(
+                (isAdmin
+                  ? ['chat', 'reasoning', 'models', 'library', 'premium', 'admin']
+                  : ['chat', 'reasoning', 'models', 'library', 'premium']) as WorkspaceTab[]
+              ).map((tab) => (
                 <button
                   key={tab}
                   type="button"
@@ -200,7 +206,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onSelectTab(tab);
                     onCloseMobile();
                   }}
-                  className={`flex-1 py-2 rounded-full text-[12px] font-medium capitalize transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-full text-[12px] font-medium capitalize transition-colors whitespace-nowrap cursor-pointer ${
                     activeTab === tab
                       ? 'bg-[#151515] text-white'
                       : 'text-[#9CA3AF] hover:text-white'

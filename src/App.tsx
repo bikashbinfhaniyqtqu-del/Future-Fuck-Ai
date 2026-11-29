@@ -3,7 +3,13 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import { Download, ShieldCheck, Share2 } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
-import { apiFetch } from './lib/api';
+import { apiFetch, setSubscriptionEntitlementToken } from './lib/api';
+import {
+  fetchTrustedServerNowMs,
+  isAdminEmail,
+  markSubscriptionExpiredIfDue,
+  subscribeUserSubscription,
+} from './services/paymentService';
 import {
   appendMessageAndTouchThread,
   createSharedThreadSnapshot,
@@ -32,6 +38,7 @@ import {
   ResponseStyle,
   SharedThreadSnapshot,
   ThinkingMode,
+  UserSubscription,
   WorkspaceTab,
 } from './types/ai';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -40,8 +47,15 @@ import { Sidebar } from './components/Sidebar';
 import { PromptComposer } from './components/PromptComposer';
 import { MessageList } from './components/MessageList';
 import { LibraryView, ModelsView, ReasoningLabView } from './components/WorkspaceViews';
+import { PremiumView } from './components/PremiumView';
+import { AdminDashboardView } from './components/AdminDashboardView';
 import { ShareModal } from './components/ShareModal';
 import { SharedThreadView } from './components/SharedThreadView';
+import {
+  PermanentBlockScreen,
+  SAFETY_CONSENT_STORAGE_KEY,
+  SafetyDisclaimerGate,
+} from './components/SafetyDisclaimerGate';
 
 function buildThreadTitle(prompt: string): string {
   const singleLine = prompt.replace(/\s+/g, ' ').trim();
@@ -76,9 +90,20 @@ function WorkspaceApp() {
   const [systemPrompt, setSystemPrompt] = useState('');
   const [attachment, setAttachment] = useState<AttachmentPreview | null>(null);
 
-  // Authoritative server quota state & Telegram-managed site notices
+  // Authoritative server quota state, premium subscription & Telegram-managed site notices
   const [quota, setQuota] = useState<QuotaStatus | null>(null);
+  const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
   const [dismissedAnnouncement, setDismissedAnnouncement] = useState('');
+  const [safetyAccepted, setSafetyAccepted] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SAFETY_CONSENT_STORAGE_KEY) === 'accepted';
+    } catch {
+      return false;
+    }
+  });
+  const [accessBlockedReason, setAccessBlockedReason] = useState<string | null>(null);
 
   // Streaming state
   const [isStreaming, setIsStreaming] = useState(false);
@@ -123,6 +148,11 @@ function WorkspaceApp() {
       if (res.ok) {
         const data = (await res.json()) as QuotaStatus;
         setQuota(data);
+        if (data.banned) {
+          setAccessBlockedReason(
+            data.banReason || 'Access permanently blocked under zero-tolerance safety policy.'
+          );
+        }
       }
     } catch {
       // Non-fatal; backend enforces quota authoritatively on submit
@@ -211,6 +241,66 @@ function WorkspaceApp() {
       unsubPrompts();
     };
   }, [user]);
+
+  // Trusted server clock sync
+  useEffect(() => {
+    let active = true;
+    const sync = async () => {
+      const t0 = Date.now();
+      const sNow = await fetchTrustedServerNowMs();
+      if (active) {
+        setServerOffsetMs(sNow + Math.round((Date.now() - t0) / 2) - Date.now());
+      }
+    };
+    void sync();
+    const timer = setInterval(() => void sync(), 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  // 5-second expiration watcher synced to server clock
+  useEffect(() => {
+    setLiveNowMs(Date.now() + serverOffsetMs);
+    const ticker = setInterval(() => setLiveNowMs(Date.now() + serverOffsetMs), 5_000);
+    return () => clearInterval(ticker);
+  }, [serverOffsetMs]);
+
+  // Real-time user subscription listener
+  useEffect(() => {
+    if (!user) {
+      setSubscription(null);
+      setSubscriptionEntitlementToken(null);
+      return;
+    }
+    const unsubSub = subscribeUserSubscription(user.uid, (sub) => {
+      setSubscription(sub);
+      setSubscriptionEntitlementToken(sub?.status === 'ACTIVE' ? sub.entitlementToken : null);
+      void refreshQuota();
+    });
+    return () => unsubSub();
+  }, [user, refreshQuota]);
+
+  const isAdminUser = isAdminEmail(user?.email);
+  const isPremiumActive = Boolean(
+    subscription &&
+      subscription.status === 'ACTIVE' &&
+      subscription.expiresAtMs > liveNowMs
+  );
+
+  // Automatically transition expired subscription using trusted server time
+  useEffect(() => {
+    if (
+      user &&
+      subscription &&
+      subscription.status === 'ACTIVE' &&
+      subscription.expiresAtMs <= liveNowMs
+    ) {
+      setSubscriptionEntitlementToken(null);
+      void markSubscriptionExpiredIfDue(user.uid).then(() => void refreshQuota());
+    }
+  }, [user, subscription, liveNowMs, refreshQuota]);
 
   // Firestore messages listener for selected thread
   useEffect(() => {
@@ -375,10 +465,10 @@ function WorkspaceApp() {
       });
       return;
     }
-    if (quota && quota.remaining <= 0) {
+    if (!isPremiumActive && !quota?.premium?.active && quota && quota.remaining <= 0) {
       setStreamError({
         status: 429,
-        message: `Daily limit of ${quota.limit} Q&A reached. Your quota resets at 00:00 UTC.`,
+        message: `Daily limit of ${quota.limit} Q&A reached. Upgrade to Premium or wait until 00:00 UTC.`,
       });
       return;
     }
@@ -505,12 +595,22 @@ function WorkspaceApp() {
 
       if (!response.ok || !response.body) {
         let errorMessage = `Server returned ${response.status}`;
+        let errorCode = '';
         try {
-          const jsonErr = (await response.json()) as { error?: string };
+          const jsonErr = (await response.json()) as { error?: string; code?: string };
           if (jsonErr?.error) errorMessage = jsonErr.error;
+          if (jsonErr?.code) errorCode = jsonErr.code;
         } catch {
           const errText = await response.text().catch(() => '');
           if (errText) errorMessage = errText;
+        }
+        if (
+          response.status === 403 &&
+          (errorCode === 'CSAM_ZERO_TOLERANCE_BAN' || errorCode === 'ACCESS_SUSPENDED')
+        ) {
+          setAccessBlockedReason(errorMessage);
+          setIsStreaming(false);
+          return;
         }
         setStreamError({ status: response.status, message: errorMessage });
         void refreshQuota();
@@ -766,6 +866,10 @@ function WorkspaceApp() {
 
   const showHeroEmptyState = activeTab === 'chat' && activeMessages.length === 0 && !isStreaming;
 
+  if (accessBlockedReason) {
+    return <PermanentBlockScreen reason={accessBlockedReason} />;
+  }
+
   if (viewShareId) {
     return (
       <SharedThreadView
@@ -778,8 +882,18 @@ function WorkspaceApp() {
     );
   }
 
+  const handleAcceptSafetyPolicy = () => {
+    try {
+      window.localStorage.setItem(SAFETY_CONSENT_STORAGE_KEY, 'accepted');
+    } catch {
+      // Non-fatal in private mode
+    }
+    setSafetyAccepted(true);
+  };
+
   return (
     <div className="h-dvh w-full bg-black text-white flex flex-col overflow-hidden">
+      {!safetyAccepted && <SafetyDisclaimerGate onAccept={handleAcceptSafetyPolicy} />}
       <TopNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -788,6 +902,8 @@ function WorkspaceApp() {
         authLoading={authLoading}
         onSignIn={handleSignIn}
         onSignOut={handleSignOut}
+        isAdmin={isAdminUser}
+        isPremiumActive={isPremiumActive}
       />
 
       <AnimatePresence>
@@ -865,6 +981,7 @@ function WorkspaceApp() {
           onSignIn={handleSignIn}
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          isAdmin={isAdminUser}
         />
 
         {/* Main Viewport */}
@@ -943,6 +1060,37 @@ function WorkspaceApp() {
               </motion.div>
             )}
 
+            {activeTab === 'premium' && (
+              <motion.div
+                key="tab-premium"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18 }}
+                className="flex-1 overflow-y-auto"
+              >
+                <PremiumView
+                  user={user}
+                  onSignIn={handleSignIn}
+                  onRefreshQuota={() => void refreshQuota()}
+                  onBackToChat={() => setActiveTab('chat')}
+                />
+              </motion.div>
+            )}
+
+            {activeTab === 'admin' && isAdminUser && (
+              <motion.div
+                key="tab-admin"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18 }}
+                className="flex-1 overflow-y-auto"
+              >
+                <AdminDashboardView user={user} />
+              </motion.div>
+            )}
+
             {activeTab === 'chat' && (
               <motion.div
                 key="tab-chat"
@@ -980,8 +1128,8 @@ function WorkspaceApp() {
                             Ask anything. Free &amp; uncensored.
                           </h1>
                           <p className="text-[14px] sm:text-[16px] text-[#9CA3AF] max-w-xl mx-auto leading-relaxed">
-                            Pure open-source uncensored AI for deep code architecture, prompt
-                            engineering, and unfiltered reasoning.
+                            Pure uncensored AI for deep code architecture, prompt engineering, and
+                            unfiltered reasoning.
                           </p>
                         </motion.div>
 
@@ -1007,6 +1155,8 @@ function WorkspaceApp() {
                           attachment={attachment}
                           onChangeAttachment={setAttachment}
                           quota={quota}
+                          isPremiumActive={isPremiumActive}
+                          onOpenPremium={() => setActiveTab('premium')}
                           heroLayout
                         />
                       </motion.div>
@@ -1063,8 +1213,8 @@ function WorkspaceApp() {
                           </h1>
                           <p className="text-[11px] sm:text-[12px] text-[#9CA3AF] truncate">
                             {thinkingMode === 'high'
-                              ? 'Deep Thinking · Open-source reasoning'
-                              : 'Auto Free · Open-source uncensored'}
+                              ? 'Deep Thinking · Extended reasoning'
+                              : 'Auto Free · Uncensored'}
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -1135,6 +1285,8 @@ function WorkspaceApp() {
                           attachment={attachment}
                           onChangeAttachment={setAttachment}
                           quota={quota}
+                          isPremiumActive={isPremiumActive}
+                          onOpenPremium={() => setActiveTab('premium')}
                         />
                       </div>
                     </div>

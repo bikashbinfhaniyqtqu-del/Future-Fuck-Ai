@@ -19,6 +19,12 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   }
 }
 
+let activeSubscriptionToken = '';
+
+export function setSubscriptionEntitlementToken(token: string | null | undefined): void {
+  activeSubscriptionToken = token ? token.trim() : '';
+}
+
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const authHeaders = await getAuthHeaders();
   const mergedHeaders = new Headers(init.headers);
@@ -26,6 +32,9 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
     if (!mergedHeaders.has(key)) {
       mergedHeaders.set(key, value);
     }
+  }
+  if (activeSubscriptionToken && !mergedHeaders.has('X-Subscription-Token')) {
+    mergedHeaders.set('X-Subscription-Token', activeSubscriptionToken);
   }
 
   return fetch(buildApiUrl(path), {

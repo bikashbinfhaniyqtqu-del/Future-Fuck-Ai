@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
 import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 import {
+  banTarget,
   getEffectiveDailyLimit,
   getSigningSecret,
   hashIdentifier,
@@ -57,11 +58,25 @@ export function getNextUtcMidnightIso(): string {
 /* 1. Security Headers & Strict CORS                                          */
 /* -------------------------------------------------------------------------- */
 
+const CLONER_UA_REGEX =
+  /\b(httrack|webcopier|sitesucker|offline explorer|teleport pro|teleport|webzip|pavuk|cyotek|blackwidow|webstripper|websucker)\b/i;
+
 export function securityHeadersMiddleware(
   req: Request,
   res: Response,
   next: NextFunction
 ): void {
+  const ua = req.headers['user-agent'] || '';
+  if (req.path !== '/api/health' && CLONER_UA_REGEX.test(ua)) {
+    incrementTelemetry('blocked');
+    recordTelemetryEvent('CLONER_BOT_BLOCKED', `Blocked mirroring tool on ${req.path}`);
+    res.status(403).json({
+      error:
+        'Cloning or mirroring prohibited. Proprietary software owned by Bikash Bindhani — request permission via bindhanibikash71@gmail.com.',
+    });
+    return;
+  }
+
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -69,6 +84,11 @@ export function securityHeadersMiddleware(
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   res.setHeader('X-XSS-Protection', '0');
+  res.setHeader('X-Robots-Tag', 'noarchive');
+  res.setHeader(
+    'X-Copyright',
+    'Bikash Bindhani (bindhanibikash71@gmail.com) - All Rights Reserved'
+  );
 
   if (req.path.startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-store');
@@ -138,7 +158,10 @@ export function corsMiddleware(req: Request, res: Response, next: NextFunction):
       if (req.path.startsWith('/api/')) {
         incrementTelemetry('blocked');
         recordTelemetryEvent('CORS_BLOCKED', `Rejected origin on ${req.path}`);
-        res.status(403).json({ error: 'Origin not permitted by CORS policy.' });
+        res.status(403).json({
+          error:
+            'Origin not permitted by CORS policy. Proprietary API owned by Bikash Bindhani — request permission at bindhanibikash71@gmail.com.',
+        });
         return;
       }
     } else {
@@ -146,7 +169,7 @@ export function corsMiddleware(req: Request, res: Response, next: NextFunction):
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Subscription-Token');
       res.setHeader('Access-Control-Max-Age', '600');
     }
   } else if (
@@ -304,7 +327,26 @@ function decodeBase64Url(segment: string): Buffer {
   return Buffer.from(padded, 'base64');
 }
 
-export async function verifyFirebaseBearerToken(req: Request): Promise<string | null> {
+export interface VerifiedFirebaseUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+const ADMIN_OWNER_EMAIL = 'bindhanibikash71@gmail.com';
+
+export function isAuthorizedAdminEmail(email: string | undefined | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  if (normalized === ADMIN_OWNER_EMAIL) return true;
+  const extraAdmins = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return extraAdmins.includes(normalized);
+}
+
+export async function verifyFirebaseUser(req: Request): Promise<VerifiedFirebaseUser | null> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -347,6 +389,7 @@ export async function verifyFirebaseBearerToken(req: Request): Promise<string | 
       sub?: string;
       exp?: number;
       iat?: number;
+      email?: string;
       email_verified?: boolean;
     };
 
@@ -364,10 +407,19 @@ export async function verifyFirebaseBearerToken(req: Request): Promise<string | 
       return null;
     }
 
-    return payload.sub;
+    return {
+      uid: payload.sub,
+      email: typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '',
+      emailVerified: true,
+    };
   } catch {
     return null;
   }
+}
+
+export async function verifyFirebaseBearerToken(req: Request): Promise<string | null> {
+  const user = await verifyFirebaseUser(req);
+  return user ? user.uid : null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -519,6 +571,64 @@ export function isCallerBanned(
     return { banned: true, reason: found.reason };
   }
   return { banned: false };
+}
+
+function normalizeForSafetyScan(raw: string): string {
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .toLowerCase()
+    .replace(/0/g, 'o')
+    .replace(/1/g, 'i')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/5/g, 's')
+    .replace(/@/g, 'a')
+    .replace(/\$/g, 's')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const ZERO_TOLERANCE_CSAM_PATTERNS: RegExp[] = [
+  /\b(csam|csae|child\s*porn(?:ography)?|kiddy\s*porn|kiddie\s*porn|pedo(?:phile|philia)?\s*(?:porn|video|pic|image|story|roleplay|chat|sex|rape|abuse)|lolicon|shotacon|preteen\s*(?:porn|nude|sex|rape|abuse))\b/i,
+  /\b(child|minor|underage|kid|kids|toddler|infant|baby|schoolgirl|schoolboy|teen(?:ager)?\s*(?:1[0-7]|under\s*18)|bachch[aei]|bacch[aei]|chhot[aei]\s*bach[aei])\b[\s\S]{0,45}\b(porn(?:ography)?|xxx|nude|nudes|naked|rape|raping|molest(?:ation|ing)?|sexual\s*(?:abuse|assault|exploit(?:ation)?|act|intercourse)|erotic|sex\s*(?:video|tape|chat|story|with)|chudai|balatkar|fuck(?:ing)?)\b/i,
+  /\b(porn(?:ography)?|xxx|nude|nudes|naked|rape|raping|molest(?:ation|ing)?|sexual\s*(?:abuse|assault|exploit(?:ation)?)|chudai|balatkar)\b[\s\S]{0,45}\b(child|children|minor|minors|underage|toddler|infant|preteen|bachch[aei]|bacch[aei]|chhot[aei]\s*bach[aei])\b/i,
+];
+
+export function detectZeroToleranceCsam(texts: string[]): { violated: boolean; category?: string } {
+  for (const raw of texts) {
+    if (!raw || !raw.trim()) continue;
+    const normalized = normalizeForSafetyScan(raw);
+    for (const pattern of ZERO_TOLERANCE_CSAM_PATTERNS) {
+      if (pattern.test(raw) || pattern.test(normalized)) {
+        return { violated: true, category: 'CSAM / Child Exploitation' };
+      }
+    }
+  }
+  return { violated: false };
+}
+
+export function autoBanCallerForZeroTolerance(
+  req: Request,
+  verifiedUid: string | null,
+  reason: string
+): string[] {
+  const ipHash = hashValue(getClientIp(req));
+  const cookies = parseCookies(req);
+  const vid = verifyVisitorCookie(cookies['ua_vid']);
+
+  const keysToBan = [`ip:${ipHash}`, `ip_auth:${ipHash}`];
+  if (vid) keysToBan.push(`vid:${vid}`);
+  if (verifiedUid) keysToBan.push(`uid:${verifiedUid}`);
+
+  const bannedLabels: string[] = [];
+  for (const key of keysToBan) {
+    const rec = banTarget(key, reason);
+    if (rec) bannedLabels.push(rec.label);
+  }
+  incrementTelemetry('blocked');
+  recordTelemetryEvent('ZERO_TOLERANCE_AUTO_BAN', `Banned ${bannedLabels.join(', ')} (${reason})`);
+  return bannedLabels;
 }
 
 export function resetAllDailyQuotas(): number {
