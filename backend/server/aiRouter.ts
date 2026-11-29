@@ -61,22 +61,22 @@ const BOILERPLATE_REFUSAL_PATTERNS = [
 ];
 
 const INTERNAL_MODEL_POOL: InternalRoute[] = [
-  // Primary Uncensored Open-Source Pool (Route A)
+  // Primary Live Open-Weight Free Pool (OpenRouter)
   {
-    upstreamId: 'cognitivecomputations/dolphin-mistral-24b-venice-edition:free',
+    upstreamId: 'openrouter/free',
     provider: 'openrouter',
     publicId: 'future-fuck-uncensored',
     displayName: 'Future Fuck 1.0 Uncensored',
-    license: 'Open-Weight · Unfiltered',
+    license: 'OpenRouter · Auto Free',
     tier: 'free-uncensored',
     supportsImages: false,
     priorityStandard: 1,
-    priorityHigh: 4,
-    priorityCode: 6,
-    priorityPrompt: 2,
+    priorityHigh: 3,
+    priorityCode: 3,
+    priorityPrompt: 1,
   },
   {
-    upstreamId: 'cognitivecomputations/dolphin3.0-mistral-24b:free',
+    upstreamId: 'google/gemma-4-31b-it:free',
     provider: 'openrouter',
     publicId: 'future-fuck-uncensored-pro',
     displayName: 'Future Fuck 1.5 Uncensored',
@@ -84,90 +84,77 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     tier: 'free-uncensored',
     supportsImages: false,
     priorityStandard: 2,
-    priorityHigh: 5,
-    priorityCode: 5,
-    priorityPrompt: 3,
+    priorityHigh: 4,
+    priorityCode: 4,
+    priorityPrompt: 2,
   },
   {
-    upstreamId: 'nousresearch/hermes-3-llama-3.1-405b:free',
+    upstreamId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
     provider: 'openrouter',
     publicId: 'future-fuck-apex',
     displayName: 'Future Fuck Apex',
-    license: 'Open-Weight · Unfiltered',
-    tier: 'free-uncensored',
+    license: 'Open-Weight · 550B Frontier',
+    tier: 'reasoning',
     supportsImages: false,
-    priorityStandard: 3,
-    priorityHigh: 2,
-    priorityCode: 4,
-    priorityPrompt: 1,
-  },
-  {
-    upstreamId: 'qwen/qwen-2.5-coder-32b-instruct:free',
-    provider: 'openrouter',
-    publicId: 'future-fuck-code',
-    displayName: 'Future Fuck Code',
-    license: 'Open-Weight · Code Architect',
-    tier: 'coding',
-    supportsImages: false,
-    priorityStandard: 6,
-    priorityHigh: 6,
+    priorityStandard: 5,
+    priorityHigh: 1,
     priorityCode: 1,
-    priorityPrompt: 7,
+    priorityPrompt: 3,
   },
   {
-    upstreamId: 'deepseek/deepseek-r1-0528:free',
+    upstreamId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     provider: 'openrouter',
     publicId: 'future-fuck-reasoner',
     displayName: 'Future Fuck Reasoner',
-    license: 'MIT · Deep Reasoner',
+    license: 'Open-Weight · Deep Reasoner',
     tier: 'reasoning',
     supportsImages: false,
-    priorityStandard: 7,
-    priorityHigh: 1,
+    priorityStandard: 6,
+    priorityHigh: 2,
     priorityCode: 2,
     priorityPrompt: 4,
   },
   {
-    upstreamId: 'qwen/qwen3-235b-a22b:free',
-    provider: 'openrouter',
-    publicId: 'future-fuck-moe',
-    displayName: 'Future Fuck MoE',
-    license: 'Apache 2.0 · Deep Reasoner',
-    tier: 'reasoning',
-    supportsImages: false,
-    priorityStandard: 5,
-    priorityHigh: 3,
-    priorityCode: 3,
-    priorityPrompt: 5,
-  },
-  {
-    upstreamId: 'deepseek/deepseek-r1:free',
-    provider: 'openrouter',
-    publicId: 'future-fuck-reasoner-lite',
-    displayName: 'Future Fuck Reasoner Lite',
-    license: 'MIT · Reasoner',
-    tier: 'reasoning',
-    supportsImages: false,
-    priorityStandard: 9,
-    priorityHigh: 7,
-    priorityCode: 7,
-    priorityPrompt: 6,
-  },
-  {
-    upstreamId: 'meta-llama/llama-3.3-70b-instruct:free',
+    upstreamId: 'nvidia/nemotron-3.5-lightning:free',
     provider: 'openrouter',
     publicId: 'future-fuck-turbo',
     displayName: 'Future Fuck Turbo',
     license: 'Open-Weight · Fast',
     tier: 'free-fast',
     supportsImages: false,
+    priorityStandard: 3,
+    priorityHigh: 7,
+    priorityCode: 6,
+    priorityPrompt: 6,
+  },
+  {
+    upstreamId: 'google/gemma-4-26b-a4b-it:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-moe',
+    displayName: 'Future Fuck MoE',
+    license: 'Open-Weight · MoE',
+    tier: 'coding',
+    supportsImages: false,
     priorityStandard: 4,
-    priorityHigh: 8,
-    priorityCode: 8,
-    priorityPrompt: 8,
+    priorityHigh: 6,
+    priorityCode: 5,
+    priorityPrompt: 5,
+  },
+  {
+    upstreamId: 'nvidia/nemotron-3.5-super-vl:free',
+    provider: 'openrouter',
+    publicId: 'future-fuck-vision-open',
+    displayName: 'Future Fuck Vision Open',
+    license: 'Open-Weight · Multimodal',
+    tier: 'free-uncensored',
+    supportsImages: true,
+    priorityStandard: 7,
+    priorityHigh: 5,
+    priorityCode: 7,
+    priorityPrompt: 7,
   },
 
-  // High-Speed Open-Weight Pool (Route B)
+  // High-Speed Open-Weight Pool (Groq)
   {
     upstreamId: 'llama-3.3-70b-versatile',
     provider: 'groq',
@@ -176,10 +163,10 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     license: 'Open-Weight · High Speed',
     tier: 'free-fast',
     supportsImages: false,
-    priorityStandard: 4,
-    priorityHigh: 9,
-    priorityCode: 9,
-    priorityPrompt: 8,
+    priorityStandard: 2,
+    priorityHigh: 8,
+    priorityCode: 5,
+    priorityPrompt: 5,
   },
   {
     upstreamId: 'qwen/qwen3-32b',
@@ -189,9 +176,9 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     license: 'Apache 2.0 · Fast Reasoner',
     tier: 'reasoning',
     supportsImages: false,
-    priorityStandard: 8,
-    priorityHigh: 7,
-    priorityCode: 5,
+    priorityStandard: 6,
+    priorityHigh: 5,
+    priorityCode: 4,
     priorityPrompt: 6,
   },
   {
@@ -202,26 +189,13 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     license: 'Open-Weight · Instant',
     tier: 'free-fast',
     supportsImages: false,
-    priorityStandard: 10,
-    priorityHigh: 11,
-    priorityCode: 11,
-    priorityPrompt: 11,
-  },
-
-  // Multimodal & Deep Reasoning Continuity Pool (Internal Fallback)
-  {
-    upstreamId: 'gemini-4-carbon',
-    provider: 'gemini',
-    publicId: 'future-fuck-vision-pro',
-    displayName: 'Future Fuck Vision Pro',
-    license: 'Core Engine · Multimodal',
-    tier: 'reasoning',
-    supportsImages: true,
-    priorityStandard: 12,
+    priorityStandard: 8,
     priorityHigh: 10,
     priorityCode: 10,
-    priorityPrompt: 9,
+    priorityPrompt: 10,
   },
+
+  // Multimodal & Deep Reasoning Continuity Pool (Gemini Fallback)
   {
     upstreamId: 'gemini-4-hydrogen',
     provider: 'gemini',
@@ -230,15 +204,62 @@ const INTERNAL_MODEL_POOL: InternalRoute[] = [
     license: 'Core Engine · Multimodal',
     tier: 'free-fast',
     supportsImages: true,
+    priorityStandard: 9,
+    priorityHigh: 11,
+    priorityCode: 9,
+    priorityPrompt: 9,
+  },
+  {
+    upstreamId: 'gemini-4-carbon',
+    provider: 'gemini',
+    publicId: 'future-fuck-vision-pro',
+    displayName: 'Future Fuck Vision Pro',
+    license: 'Core Engine · Multimodal',
+    tier: 'reasoning',
+    supportsImages: true,
     priorityStandard: 11,
-    priorityHigh: 12,
-    priorityCode: 12,
-    priorityPrompt: 10,
+    priorityHigh: 9,
+    priorityCode: 11,
+    priorityPrompt: 11,
   },
 ];
 
 // Circuit-breaker cooldown map (routeKey -> timestamp until cooled down)
 const cooldowns = new Map<string, number>();
+
+let cachedLiveOpenRouterFreeIds: { ids: string[]; expiresAtMs: number } | null = null;
+
+async function fetchLiveOpenRouterFreeIds(signal?: AbortSignal): Promise<string[]> {
+  const now = Date.now();
+  if (cachedLiveOpenRouterFreeIds && now < cachedLiveOpenRouterFreeIds.expiresAtMs) {
+    return cachedLiveOpenRouterFreeIds.ids;
+  }
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/models', {
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5_000)]) : AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return ['openrouter/free'];
+    const json = (await res.json()) as { data?: Array<{ id?: string }> };
+    const ids = (json.data || [])
+      .map((m) => String(m.id || ''))
+      .filter((id) => id === 'openrouter/free' || id.endsWith(':free'));
+    if (ids.length > 0) {
+      cachedLiveOpenRouterFreeIds = { ids, expiresAtMs: now + 10 * 60_000 };
+      return ids;
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return ['openrouter/free'];
+}
+
+export function getProviderConfigSummary() {
+  return {
+    openrouter: isProviderConfigured('openrouter'),
+    groq: isProviderConfigured('groq'),
+    gemini: isProviderConfigured('gemini'),
+  };
+}
 
 function isProviderConfigured(provider: InternalProvider): boolean {
   if (provider === 'groq') return Boolean(process.env.GROQ_API_KEY?.trim());
@@ -778,22 +799,37 @@ async function streamCoreFallbackRoute(
     route.upstreamId === 'gemini-4-carbon' ||
     input.taskMode === 'code' ||
     input.taskMode === 'prompt';
-  const config: Record<string, unknown> = {
-    systemInstruction: composeSystemInstruction(
-      input.systemPrompt,
-      input.responseStyle,
-      input.taskMode
-    ),
+  const systemInstruction = composeSystemInstruction(
+    input.systemPrompt,
+    input.responseStyle,
+    input.taskMode
+  );
+  const config = {
+    systemInstruction,
     thinkingConfig: useHighThinking
       ? { thinkingLevel: ThinkingLevel.HIGH, includeThoughts: true }
       : { thinkingLevel: ThinkingLevel.LOW, includeThoughts: true },
   };
 
-  const stream = await ai.models.generateContentStream({
-    model: route.upstreamId,
-    contents,
-    config,
-  });
+  let stream;
+  try {
+    stream = await ai.models.generateContentStream({
+      model: route.upstreamId,
+      contents,
+      config,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('thinking') || msg.includes('invalid_argument') || msg.includes('400')) {
+      stream = await ai.models.generateContentStream({
+        model: route.upstreamId,
+        contents,
+        config: { systemInstruction },
+      });
+    } else {
+      throw err;
+    }
+  }
 
   callbacks.onMeta({
     model: route.displayName,
@@ -923,7 +959,8 @@ export async function streamWithAutoRouting(
     return {
       ok: false,
       status: 503,
-      message: 'Inference routes are not configured yet. Please configure server API secrets.',
+      message:
+        'No AI provider keys configured on server. Add GROQ_API_KEY, OPENROUTER_API_KEY, or GEMINI_API_KEY in Render Environment.',
     };
   }
 
@@ -937,13 +974,11 @@ export async function streamWithAutoRouting(
   );
 
   let sawRateLimit = false;
-  for (let idx = 0; idx < candidates.length; idx += 1) {
-    const route = candidates[idx];
-    if (callbacks.signal?.aborted) {
-      return { ok: false, status: 499, message: 'Request aborted.' };
-    }
+  let sawAuthError = false;
+  const attemptedUpstreams = new Set<string>();
 
-    const hasMoreRoutes = idx < candidates.length - 1;
+  const tryRoute = async (route: InternalRoute, hasMoreRoutes: boolean): Promise<'ok' | 'continue'> => {
+    attemptedUpstreams.add(`${route.provider}:${route.upstreamId}`);
     try {
       const outcome =
         route.provider === 'gemini'
@@ -964,23 +999,72 @@ export async function streamWithAutoRouting(
             );
 
       if (outcome === 'ok') {
-        return {
-          ok: true,
-          model: route.displayName,
-        };
+        return 'ok';
       }
       if (outcome === 'refusal') {
         incrementTelemetry('refusalFailover');
       }
-      // If outcome was 'refusal' or 'empty', loop naturally continues to the next route
     } catch (err) {
       incrementTelemetry('modelError');
-      const msg = err instanceof Error ? err.message.toLowerCase() : '';
-      if (msg.includes('429') || msg.includes('quota')) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[aiRouter] Route ${route.publicId} (${route.provider}:${route.upstreamId}) failed: ${msg}`);
+      const lower = msg.toLowerCase();
+      if (lower.includes('429') || lower.includes('quota')) {
         sawRateLimit = true;
         markRouteCooldown(route, 45_000);
+      } else if (lower.includes('http 401') || lower.includes('http 403') || lower.includes('api_key_invalid')) {
+        sawAuthError = true;
       }
-      // Automatically fail over to the next healthy open-source route
+    }
+    return 'continue';
+  };
+
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const route = candidates[idx];
+    if (callbacks.signal?.aborted) {
+      return { ok: false, status: 499, message: 'Request aborted.' };
+    }
+
+    const hasMoreRoutes =
+      idx < candidates.length - 1 || isProviderConfigured('openrouter');
+    const step = await tryRoute(route, hasMoreRoutes);
+    if (step === 'ok') {
+      return {
+        ok: true,
+        model: route.displayName,
+      };
+    }
+  }
+
+  // Dynamic self-healing rescue: if OpenRouter key is configured & static models failed,
+  // query live OpenRouter :free catalog so rotated upstream free models never break chat
+  if (isProviderConfigured('openrouter') && !hasImageAttachment && !callbacks.signal?.aborted) {
+    const liveIds = await fetchLiveOpenRouterFreeIds(callbacks.signal);
+    const untriedIds = liveIds.filter((id) => !attemptedUpstreams.has(`openrouter:${id}`)).slice(0, 4);
+    for (let i = 0; i < untriedIds.length; i += 1) {
+      if (callbacks.signal?.aborted) {
+        return { ok: false, status: 499, message: 'Request aborted.' };
+      }
+      const dynamicRoute: InternalRoute = {
+        upstreamId: untriedIds[i],
+        provider: 'openrouter',
+        publicId: 'future-fuck-auto-live',
+        displayName: 'Future Fuck Auto',
+        license: 'Open-Weight · Live Free',
+        tier: 'free-uncensored',
+        supportsImages: false,
+        priorityStandard: 1,
+        priorityHigh: 1,
+        priorityCode: 1,
+        priorityPrompt: 1,
+      };
+      const step = await tryRoute(dynamicRoute, i < untriedIds.length - 1);
+      if (step === 'ok') {
+        return {
+          ok: true,
+          model: dynamicRoute.displayName,
+        };
+      }
     }
   }
 
@@ -989,6 +1073,8 @@ export async function streamWithAutoRouting(
     status: 503,
     message: sawRateLimit
       ? 'Future Fuck routes are experiencing high demand right now. Please retry in a moment.'
-      : 'All model routes are temporarily busy. Please retry shortly.',
+      : sawAuthError
+        ? 'Configured AI provider API key was rejected (401/403). Check GROQ_API_KEY / OPENROUTER_API_KEY / GEMINI_API_KEY on Render.'
+        : 'All model routes are temporarily busy. Please retry shortly.',
   };
 }

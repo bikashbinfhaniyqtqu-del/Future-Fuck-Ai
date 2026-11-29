@@ -30,6 +30,7 @@ import {
 } from './server/telegramAdmin.ts';
 import {
   getActiveRoutesCount,
+  getProviderConfigSummary,
   getPublicModels,
   streamWithAutoRouting,
 } from './server/aiRouter.ts';
@@ -62,7 +63,11 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, uptimeSec: Math.floor(process.uptime()) });
+    res.json({
+      ok: true,
+      uptimeSec: Math.floor(process.uptime()),
+      providers: getProviderConfigSummary(),
+    });
   });
 
   app.post('/api/telegram/webhook', telegramWebhookLimiter, (req: Request, res: Response) => {
