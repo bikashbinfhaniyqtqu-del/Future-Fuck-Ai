@@ -866,14 +866,45 @@ function detectUserIntent(
   return 'chat';
 }
 
+function detectThinkingComplexity(
+  messages: SanitizedChatInput['messages'],
+  explicitThinkingMode: SanitizedChatInput['thinkingMode'],
+  detectedTaskMode: 'chat' | 'code' | 'prompt'
+): 'standard' | 'high' {
+  if (explicitThinkingMode === 'high') {
+    return 'high';
+  }
+  if (detectedTaskMode === 'code' || detectedTaskMode === 'prompt') {
+    return 'high';
+  }
+
+  const latestUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+  if (
+    latestUserMsg.length >= 160 ||
+    /\b(analyze|architecture|deep|reason|step\s*by\s*step|prove|proof|theorem|security|exploit|vulnerability|red[\s-]*team|penetration|reverse\s*engineer|audit|strategy|compare|trade[\s-]*offs?|design\s+system|explain\s+how|why\s+does|solve|calculate|derive|full\s+guide|roadmap|samjhao|detail\s*me|batao\s+detail)\b/i.test(
+      latestUserMsg
+    )
+  ) {
+    return 'high';
+  }
+
+  return 'standard';
+}
+
 export async function streamWithAutoRouting(
   input: SanitizedChatInput,
   callbacks: StreamEmitCallbacks
 ): Promise<{ ok: true; model: string } | { ok: false; status: number; message: string }> {
   const detectedMode = detectUserIntent(input.messages, input.taskMode);
+  const autoThinkingMode = detectThinkingComplexity(
+    input.messages,
+    input.thinkingMode,
+    detectedMode
+  );
   const effectiveInput: SanitizedChatInput = {
     ...input,
     taskMode: detectedMode,
+    thinkingMode: autoThinkingMode,
   };
 
   incrementTelemetry(
