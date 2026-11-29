@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Search, Pin, Trash2, Pencil, Check, X } from 'lucide-react';
+import { Plus, Search, Pin, Trash2, Pencil, Check, X, ShieldCheck } from 'lucide-react';
 import { ChatThread, WorkspaceTab } from '../types/ai';
 
 interface SidebarProps {
@@ -14,8 +13,7 @@ interface SidebarProps {
   onRenameThread: (threadId: string, newTitle: string) => void;
   onTogglePinThread: (threadId: string, nextPinned: boolean) => void;
   onDeleteThread: (threadId: string) => void;
-  user: User | null;
-  onSignIn: () => void;
+  onOpenOwnerAdmin: () => void;
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
   isAdmin?: boolean;
@@ -31,8 +29,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRenameThread,
   onTogglePinThread,
   onDeleteThread,
-  user,
-  onSignIn,
+  onOpenOwnerAdmin,
   activeTab,
   onSelectTab,
   isAdmin = false,
@@ -302,23 +299,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
 
-            {/* Bottom guest sign-in prompt (only shown when signed out) */}
-            {!user && (
-              <div className="p-4 border-t border-white/[0.06] bg-[#0A0A0B]">
-                <p className="text-[12px] text-[#E6E6E6] leading-relaxed mb-3">
-                  Sign in with Google to sync threads and prompt templates across sessions.
-                </p>
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.015 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={onSignIn}
-                  className="w-full h-10 rounded-full bg-white/85 hover:bg-white text-black text-[13px] font-medium transition-colors cursor-pointer"
-                >
-                  Sign in with Google
-                </motion.button>
-              </div>
-            )}
+            {/* Bottom subtle Auto-IP session footer + discreet Owner Admin access */}
+            <div className="px-4 py-3 border-t border-white/[0.06] bg-[#060606] flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[#6B7280] truncate">
+                Auto-IP · Local History
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenOwnerAdmin();
+                  onCloseMobile();
+                }}
+                className="text-[11px] text-[#6B7280] hover:text-[#60A5FA] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>{isAdmin ? 'Admin' : 'Owner'}</span>
+              </button>
+            </div>
           </motion.aside>
         </React.Fragment>
       )}

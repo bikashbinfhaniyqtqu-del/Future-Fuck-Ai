@@ -19,10 +19,28 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   }
 }
 
-let activeSubscriptionToken = '';
+const SUB_TOKEN_STORAGE_KEY = 'ff_sub_token';
+let activeSubscriptionToken = (() => {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(SUB_TOKEN_STORAGE_KEY) || '' : '';
+  } catch {
+    return '';
+  }
+})();
 
 export function setSubscriptionEntitlementToken(token: string | null | undefined): void {
   activeSubscriptionToken = token ? token.trim() : '';
+  try {
+    if (typeof window !== 'undefined') {
+      if (activeSubscriptionToken) {
+        window.localStorage.setItem(SUB_TOKEN_STORAGE_KEY, activeSubscriptionToken);
+      } else {
+        window.localStorage.removeItem(SUB_TOKEN_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage quota / privacy mode restrictions
+  }
 }
 
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {

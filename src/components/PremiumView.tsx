@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { User } from 'firebase/auth';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   AlertTriangle,
@@ -25,32 +24,26 @@ import {
   PremiumPlan,
   UserSubscription,
 } from '../types/ai';
+import { setSubscriptionEntitlementToken } from '../lib/api';
 import {
   compressImageToDataUrl,
   DEFAULT_PREMIUM_PLANS,
+  fetchAutoIpPaymentStatus,
   fetchTrustedServerNowMs,
   formatCountdown,
   formatDurationLabel,
-  markSubscriptionExpiredIfDue,
   normalizeUtrInput,
-  submitManualPaymentRequest,
-  subscribePaymentHistory,
+  submitAutoIpPayment,
   subscribePaymentSettings,
   subscribePremiumPlans,
-  subscribeUserPaymentRequests,
-  subscribeUserSubscription,
 } from '../services/paymentService';
 
 interface PremiumViewProps {
-  user: User | null;
-  onSignIn: () => void;
   onRefreshQuota: () => void;
   onBackToChat: () => void;
 }
 
 export const PremiumView: React.FC<PremiumViewProps> = ({
-  user,
-  onSignIn,
   onRefreshQuota,
   onBackToChat,
 }) => {
@@ -59,8 +52,10 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
   const [history, setHistory] = useState<PaymentHistoryItem[]>([]);
+  const [visitorLabel, setVisitorLabel] = useState<string>('Auto-IP Session');
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
+  const [payerName, setPayerName] = useState('');
   const [utrInput, setUtrInput] = useState('');
   const [screenshotData, setScreenshotData] = useState('');
   const [screenshotName, setScreenshotName] = useState('');
@@ -126,23 +121,48 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
     };
   }, []);
 
-  // User-specific subscription, requests, and history listeners
-  useEffect(() => {
-    if (!user) {
-      setSubscription(null);
-      setRequests([]);
-      setHistory([]);
-      return;
+  // Auto-IP visitor subscription, requests, and history polling (zero login required)
+  const syncAutoIpStatus = useCallback(async () => {
+    try {
+      const snap = await fetchAutoIpPaymentStatus();
+      setVisitorLabel(snap.visitorLabel || 'Auto-IP Session');
+      setRequests(snap.requests);
+      setHistory(snap.history);
+
+      if (snap.subscription.status !== 'NONE') {
+        const mappedSub: UserSubscription = {
+          userId: snap.visitorId,
+          userEmail: snap.visitorLabel,
+          planId: snap.subscription.planId || '',
+          planName: snap.subscription.planName || 'Premium',
+          status: snap.subscription.active ? 'ACTIVE' : 'EXPIRED',
+          requestId: snap.requests.find((r) => r.status === 'APPROVED')?.id || 'auto_ip',
+          activatedAtMs: snap.subscription.activatedAtMs || 0,
+          expiresAtMs: snap.subscription.expiresAtMs || 0,
+          approvedBy: 'Verified by Server',
+          entitlementToken: snap.subscription.entitlementToken || '',
+          updatedAtMs: snap.serverNowMs,
+        };
+        setSubscription(mappedSub);
+        if (snap.subscription.active && snap.subscription.entitlementToken) {
+          setSubscriptionEntitlementToken(snap.subscription.entitlementToken);
+        } else {
+          setSubscriptionEntitlementToken(null);
+        }
+      } else {
+        setSubscription(null);
+        setSubscriptionEntitlementToken(null);
+      }
+    } catch {
+      // Keep last known UI state on transient offline moment
     }
-    const unsubSub = subscribeUserSubscription(user.uid, (sub) => setSubscription(sub));
-    const unsubReqs = subscribeUserPaymentRequests(user.uid, (reqs) => setRequests(reqs));
-    const unsubHist = subscribePaymentHistory(user.uid, (items) => setHistory(items));
-    return () => {
-      unsubSub();
-      unsubReqs();
-      unsubHist();
-    };
-  }, [user]);
+  }, []);
+
+  useEffect(() => {
+    void syncAutoIpStatus();
+    const poll = setInterval(() => void syncAutoIpStatus(), 5_000);
+    return () => clearInterval(poll);
+  }, [syncAutoIpStatus]);
 
   const effectivePlans = useMemo(() => {
     if (plans.length > 0) return plans;
@@ -178,18 +198,16 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
 
   useEffect(() => {
     if (
-      user &&
       subscription &&
       subscription.status === 'ACTIVE' &&
       subscription.expiresAtMs <= nowMs &&
       expiryHandledRef.current !== `${subscription.requestId}:${subscription.expiresAtMs}`
     ) {
       expiryHandledRef.current = `${subscription.requestId}:${subscription.expiresAtMs}`;
-      void markSubscriptionExpiredIfDue(user.uid).then(() => {
-        onRefreshQuota();
-      });
+      setSubscriptionEntitlementToken(null);
+      void syncAutoIpStatus().then(() => onRefreshQuota());
     }
-  }, [user, subscription, nowMs, onRefreshQuota]);
+  }, [subscription, nowMs, syncAutoIpStatus, onRefreshQuota]);
 
   const latestPendingRequest = useMemo(
     () => requests.find((r) => r.status === 'PENDING') || null,
@@ -225,10 +243,6 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) {
-      onSignIn();
-      return;
-    }
     if (!selectedPlan || !plansExistInDb) {
       setSubmitError('Subscription plans are being initialized by the administrator.');
       return;
@@ -248,18 +262,18 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
     setSubmitSuccessId(null);
 
     try {
-      const requestId = await submitManualPaymentRequest({
-        userId: user.uid,
-        userEmail: user.email || 'user@example.com',
-        userName: user.displayName || user.email?.split('@')[0] || 'User',
+      const created = await submitAutoIpPayment({
         plan: selectedPlan,
         utr: cleanUtr,
         screenshotData,
+        payerLabel: payerName.trim(),
       });
-      setSubmitSuccessId(requestId);
+      setSubmitSuccessId(created.id);
       setUtrInput('');
+      setPayerName('');
       setScreenshotData('');
       setScreenshotName('');
+      await syncAutoIpStatus();
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'Could not submit payment request. Please retry.'
@@ -598,32 +612,36 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
 
         {/* Right: Payment Submission Form */}
         <div className="lg:col-span-7 rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
-          <div>
-            <h3 className="text-[17px] font-medium text-white">Submit Payment Details</h3>
-            <p className="text-[12px] text-[#9CA3AF] mt-1">
-              After paying ₹{selectedPlan?.priceInr ?? '--'} via GPay, PhonePe, Paytm, or BHIM,
-              enter your 12-digit UTR / Transaction Reference below for verification.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-[17px] font-medium text-white">Submit Payment Details</h3>
+              <p className="text-[12px] text-[#9CA3AF] mt-1">
+                After paying ₹{selectedPlan?.priceInr ?? '--'} via GPay, PhonePe, Paytm, or BHIM,
+                enter your 12-digit UTR / Transaction Reference below for verification.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-[#151515] border border-white/[0.08] text-[11px] text-[#60A5FA] inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{visitorLabel} · No Login Needed</span>
+            </span>
           </div>
 
-          {!user ? (
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-6 text-center space-y-3">
-              <ShieldCheck className="w-8 h-8 text-[#60A5FA] mx-auto" />
-              <p className="text-[14px] font-medium text-white">Sign in required for Premium</p>
-              <p className="text-[12px] text-[#9CA3AF] max-w-sm mx-auto">
-                Sign in with your Google account so your payment request and time-based subscription
-                bind securely to your profile.
-              </p>
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="h-10 px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-white text-[13px] font-medium cursor-pointer transition-colors"
-              >
-                Sign in with Google
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={(e) => void handleSubmitPayment(e)} className="space-y-4">
+          <form onSubmit={(e) => void handleSubmitPayment(e)} className="space-y-4">
+              {/* Optional Payer Name */}
+              <div className="space-y-1.5">
+                <label htmlFor="payer-name-input" className="block text-[13px] font-medium text-[#E6E6E6]">
+                  Your Name / UPI Sender Name <span className="text-[#9CA3AF] font-normal">(Optional)</span>
+                </label>
+                <input
+                  id="payer-name-input"
+                  type="text"
+                  value={payerName}
+                  onChange={(e) => setPayerName(e.target.value)}
+                  placeholder="e.g. Rahul / PhonePe"
+                  maxLength={60}
+                  className="w-full h-11 px-4 rounded-2xl bg-[#151515] border border-white/[0.1] text-[14px] text-white placeholder:text-[#6B7280] outline-none focus:border-[#1989CE] transition-colors"
+                />
+              </div>
               {/* Selected Plan Summary */}
               <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-4 flex items-center justify-between gap-3 flex-wrap">
                 <div>
@@ -756,13 +774,11 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 </button>
               </div>
             </form>
-          )}
         </div>
       </div>
 
       {/* Purchase & Verification History */}
-      {user && (
-        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-4">
+      <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
             <History className="w-5 h-5 text-[#60A5FA]" />
             <h3 className="text-[17px] font-medium text-white">
@@ -772,7 +788,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
 
           {requests.length === 0 && history.length === 0 ? (
             <p className="text-[13px] text-[#9CA3AF] py-4">
-              No payment submissions yet. Select a plan above to upgrade your workspace.
+              No payment submissions yet for this IP/device. Select a plan above to upgrade.
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -826,8 +842,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
               })}
             </div>
           )}
-        </div>
-      )}
+      </div>
     </div>
   );
 };

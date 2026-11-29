@@ -715,26 +715,28 @@ export async function approvePaymentRequestAtomic(
     throw new Error(payload.error || 'Server rejected payment approval.');
   }
 
+  const isAutoIp = reqItem.userId.startsWith('ip_');
   const batch = writeBatch(db);
-  const reqRef = doc(db, 'paymentRequests', reqItem.id);
-  const utrRef = doc(db, 'utrRegistry', reqItem.utr);
   const subRef = doc(db, 'subscriptions', reqItem.userId);
   const historyRef = doc(db, 'paymentHistory', reqItem.id);
   const logId = createSafeId('log');
   const logRef = doc(db, 'adminLogs', logId);
 
-  batch.update(reqRef, {
-    status: 'APPROVED',
-    rejectionReason: '',
-    reviewedBy: clampText(payload.approvedBy || adminEmail, 254),
-    reviewedAt: serverTimestamp(),
-    activatedAtMs: payload.activatedAtMs,
-    expiresAtMs: payload.expiresAtMs,
-  });
-
-  batch.update(utrRef, {
-    status: 'APPROVED',
-  });
+  if (!isAutoIp) {
+    const reqRef = doc(db, 'paymentRequests', reqItem.id);
+    const utrRef = doc(db, 'utrRegistry', reqItem.utr);
+    batch.update(reqRef, {
+      status: 'APPROVED',
+      rejectionReason: '',
+      reviewedBy: clampText(payload.approvedBy || adminEmail, 254),
+      reviewedAt: serverTimestamp(),
+      activatedAtMs: payload.activatedAtMs,
+      expiresAtMs: payload.expiresAtMs,
+    });
+    batch.update(utrRef, {
+      status: 'APPROVED',
+    });
+  }
 
   batch.set(subRef, {
     userId: reqItem.userId,
@@ -820,23 +822,25 @@ export async function rejectPaymentRequestAtomic(
     throw new Error(payload.error || 'Server rejected payment rejection.');
   }
 
+  const isAutoIp = reqItem.userId.startsWith('ip_');
   const batch = writeBatch(db);
-  const reqRef = doc(db, 'paymentRequests', reqItem.id);
-  const utrRef = doc(db, 'utrRegistry', reqItem.utr);
   const historyRef = doc(db, 'paymentHistory', reqItem.id);
   const logId = createSafeId('log');
   const logRef = doc(db, 'adminLogs', logId);
 
-  batch.update(reqRef, {
-    status: 'REJECTED',
-    rejectionReason: cleanRemarks,
-    reviewedBy: clampText(payload.reviewedBy || adminEmail, 254),
-    reviewedAt: serverTimestamp(),
-  });
-
-  batch.update(utrRef, {
-    status: 'REJECTED',
-  });
+  if (!isAutoIp) {
+    const reqRef = doc(db, 'paymentRequests', reqItem.id);
+    const utrRef = doc(db, 'utrRegistry', reqItem.utr);
+    batch.update(reqRef, {
+      status: 'REJECTED',
+      rejectionReason: cleanRemarks,
+      reviewedBy: clampText(payload.reviewedBy || adminEmail, 254),
+      reviewedAt: serverTimestamp(),
+    });
+    batch.update(utrRef, {
+      status: 'REJECTED',
+    });
+  }
 
   batch.set(historyRef, {
     id: reqItem.id,
@@ -872,3 +876,207 @@ export async function rejectPaymentRequestAtomic(
     handleFirestoreError(error, OperationType.WRITE, `paymentRequests/${reqItem.id}`);
   }
 }
+
+export function subscribeAllSubscriptions(
+  onData: (items: UserSubscription[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const q = query(collection(db, 'subscriptions'), orderBy('updatedAt', 'desc'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: UserSubscription[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          userId: String(d.userId || docSnap.id),
+          userEmail: String(d.userEmail || ''),
+          planId: String(d.planId || ''),
+          planName: String(d.planName || ''),
+          status: d.status === 'ACTIVE' ? 'ACTIVE' : 'EXPIRED',
+          requestId: String(d.requestId || ''),
+          activatedAtMs: Number(d.activatedAtMs || toMillis(d.activatedAt)),
+          expiresAtMs: Number(d.expiresAtMs || toMillis(d.expiresAt)),
+          approvedBy: String(d.approvedBy || ''),
+          entitlementToken: String(d.entitlementToken || ''),
+          updatedAtMs: toMillis(d.updatedAt),
+        };
+      });
+      onData(items);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
+export interface AdminRuntimeStateResponse {
+  config: {
+    maintenanceMode: boolean;
+    maintenanceMessage: string;
+    dailyQuotaLimit: number;
+    announcement: string;
+    forcedModel: string;
+    codePowerBoost: boolean;
+    banned: Record<string, { key: string; label: string; reason: string; bannedAt: string }>;
+  };
+  telemetry: {
+    uptimeSec: number;
+    totalApiRequests: number;
+    totalChatRequests: number;
+    totalCodeRequests: number;
+    totalPromptRequests: number;
+    totalBlockedRequests: number;
+    totalRateLimited: number;
+    totalRefusalFailovers: number;
+    totalModelErrors: number;
+    banCount: number;
+  };
+  routes: Array<{
+    publicId: string;
+    displayName: string;
+    tier: string;
+    configured: boolean;
+    coolingSec: number;
+  }>;
+  providers: {
+    openrouter: boolean;
+    groq: boolean;
+    gemini: boolean;
+  };
+  serverNowMs: number;
+}
+
+export async function fetchAdminRuntimeState(): Promise<AdminRuntimeStateResponse> {
+  const res = await apiFetch('/api/admin/state');
+  const data = (await res.json()) as AdminRuntimeStateResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load server controls.');
+  }
+  return data;
+}
+
+export async function updateAdminRuntimeConfig(patch: {
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  dailyQuotaLimit?: number;
+  announcement?: string;
+  forcedModel?: string;
+  codePowerBoost?: boolean;
+}): Promise<AdminRuntimeStateResponse['config']> {
+  const res = await apiFetch('/api/admin/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    config?: AdminRuntimeStateResponse['config'];
+    error?: string;
+  };
+  if (!res.ok || !data.config) {
+    throw new Error(data.error || 'Failed to update server configuration.');
+  }
+  return data.config;
+}
+
+export async function clearModelRouteCooldowns(): Promise<{
+  cleared: number;
+  routes: AdminRuntimeStateResponse['routes'];
+}> {
+  const res = await apiFetch('/api/admin/clear-cooldowns', { method: 'POST' });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    cleared?: number;
+    routes?: AdminRuntimeStateResponse['routes'];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to clear route cooldowns.');
+  }
+  return {
+    cleared: data.cleared ?? 0,
+    routes: data.routes ?? [],
+  };
+}
+
+export interface AutoIpPaymentStatusResponse {
+  visitorId: string;
+  visitorLabel: string;
+  serverNowMs: number;
+  subscription: {
+    serverNowMs: number;
+    active: boolean;
+    status: 'ACTIVE' | 'EXPIRED' | 'NONE';
+    planId?: string;
+    planName?: string;
+    activatedAtMs?: number;
+    expiresAtMs?: number;
+    remainingMs: number;
+    entitlementToken?: string;
+  };
+  requests: PaymentRequest[];
+  history: PaymentHistoryItem[];
+}
+
+export async function fetchAutoIpPaymentStatus(): Promise<AutoIpPaymentStatusResponse> {
+  const res = await apiFetch('/api/payments/my-status');
+  const data = (await res.json()) as AutoIpPaymentStatusResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load payment status.');
+  }
+  return data;
+}
+
+export async function submitAutoIpPayment(input: {
+  plan: PremiumPlan;
+  utr: string;
+  screenshotData: string;
+  payerLabel?: string;
+}): Promise<PaymentRequest> {
+  const cleanUtr = normalizeUtrInput(input.utr);
+  if (cleanUtr.length < 6 || cleanUtr.length > 40) {
+    throw new Error('UTR / Transaction Reference must be 6–40 letters or numbers.');
+  }
+
+  const res = await apiFetch('/api/payments/submit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      planId: input.plan.id,
+      planName: input.plan.name,
+      amount: input.plan.priceInr,
+      durationMinutes: input.plan.durationMinutes,
+      utr: cleanUtr,
+      screenshotData: input.screenshotData,
+      payerLabel: input.payerLabel || '',
+    }),
+  });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    request?: PaymentRequest;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.request) {
+    throw new Error(data.error || 'Payment submission failed.');
+  }
+  return data.request;
+}
+
+export interface AdminBackendPaymentsResponse {
+  serverNowMs: number;
+  requests: PaymentRequest[];
+  subscriptions: UserSubscription[];
+  history: PaymentHistoryItem[];
+  logs: AdminLogItem[];
+}
+
+export async function fetchAdminBackendPayments(): Promise<AdminBackendPaymentsResponse> {
+  const res = await apiFetch('/api/admin/payments');
+  const data = (await res.json()) as AdminBackendPaymentsResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load server payment queue.');
+  }
+  return data;
+}
+
+

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Check, Copy, Globe, Lock, Trash2, X, Eye } from 'lucide-react';
+import { Check, Copy, Download, Globe, Trash2, X, Eye } from 'lucide-react';
 
 interface ShareModalProps {
   open: boolean;
@@ -10,7 +10,8 @@ interface ShareModalProps {
   isGenerating: boolean;
   error: string | null;
   onClose: () => void;
-  onSignIn: () => void;
+  onCopyConversation: () => Promise<void>;
+  onExportMarkdown: () => void;
   onRevoke: () => Promise<void>;
   onOpenPreview: () => void;
 }
@@ -23,11 +24,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   isGenerating,
   error,
   onClose,
-  onSignIn,
+  onCopyConversation,
+  onExportMarkdown,
   onRevoke,
   onOpenPreview,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
   const [revoking, setRevoking] = useState(false);
 
   const handleCopy = async () => {
@@ -39,6 +42,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     } catch {
       // Clipboard API unavailable
     }
+  };
+
+  const handleCopyText = async () => {
+    await onCopyConversation();
+    setCopiedText(true);
+    setTimeout(() => setCopiedText(false), 2000);
   };
 
   const handleRevoke = async () => {
@@ -73,7 +82,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1 min-w-0">
                 <h2 id="share-dialog-title" className="text-[20px] font-normal text-white">
-                  Share Public Link
+                  Share Conversation
                 </h2>
                 <p className="text-[13px] text-[#9CA3AF] truncate">{threadTitle}</p>
               </div>
@@ -91,32 +100,28 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
             {!isSignedIn ? (
               <div className="rounded-[18px] bg-[#151515] border border-white/[0.08] p-4 space-y-4">
-                <div className="flex items-start gap-3">
-                  <Lock className="w-5 h-5 text-[#60A5FA] shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <p className="text-[14px] font-medium text-white">Sign in to publish links</p>
-                    <p className="text-[13px] text-[#9CA3AF] leading-relaxed">
-                      Public share links are stored in your cloud workspace so anyone with the URL can
-                      read a view-only snapshot and you can revoke access anytime.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex justify-end gap-2">
+                <p className="text-[13px] text-[#D1D5DB] leading-relaxed">
+                  Copy the full conversation transcript or download it as Markdown to share anywhere
+                  instantly — no login required.
+                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.96 }}
-                    onClick={onClose}
-                    className="h-10 px-5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-white text-[13px] font-medium cursor-pointer"
+                    onClick={onExportMarkdown}
+                    className="h-10 px-4 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Cancel
+                    <Download className="w-4 h-4" />
+                    <span>Download .md</span>
                   </motion.button>
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.96 }}
-                    onClick={onSignIn}
-                    className="h-10 px-5 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] font-medium cursor-pointer"
+                    onClick={() => void handleCopyText()}
+                    className="h-10 px-5 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Sign in with Google
+                    {copiedText ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    <span>{copiedText ? 'Copied!' : 'Copy Conversation'}</span>
                   </motion.button>
                 </div>
               </div>

@@ -1,14 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
-import { Download, ShieldCheck, Share2 } from 'lucide-react';
+import { Download, Share2 } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import { apiFetch, setSubscriptionEntitlementToken } from './lib/api';
 import {
+  fetchAutoIpPaymentStatus,
   fetchTrustedServerNowMs,
   isAdminEmail,
-  markSubscriptionExpiredIfDue,
-  subscribeUserSubscription,
 } from './services/paymentService';
 import {
   appendMessageAndTouchThread,
@@ -57,6 +56,20 @@ import {
   SafetyDisclaimerGate,
 } from './components/SafetyDisclaimerGate';
 
+const LOCAL_THREADS_KEY = 'ff_autoip_threads_v1';
+const LOCAL_MESSAGES_KEY = 'ff_autoip_messages_v1';
+const LOCAL_PROMPTS_KEY = 'ff_autoip_prompts_v1';
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 function buildThreadTitle(prompt: string): string {
   const singleLine = prompt.replace(/\s+/g, ' ').trim();
   if (singleLine.length <= 56) return singleLine || 'New conversation';
@@ -73,14 +86,47 @@ function WorkspaceApp() {
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
 
-  // Firestore-backed state (when signed in)
+  // Firestore-backed state (when Admin signs in)
   const [cloudThreads, setCloudThreads] = useState<ChatThread[]>([]);
   const [cloudMessages, setCloudMessages] = useState<ChatMessage[]>([]);
   const [cloudPrompts, setCloudPrompts] = useState<PromptTemplate[]>([]);
 
-  // Guest-session fallback state (when signed out)
-  const [guestThreads, setGuestThreads] = useState<ChatThread[]>([]);
-  const [guestMessagesMap, setGuestMessagesMap] = useState<Record<string, ChatMessage[]>>({});
+  // Auto-IP localStorage-persisted state (for all regular zero-login visitors)
+  const [guestThreads, setGuestThreads] = useState<ChatThread[]>(() =>
+    typeof window !== 'undefined' ? readLocalJson<ChatThread[]>(LOCAL_THREADS_KEY, []) : []
+  );
+  const [guestMessagesMap, setGuestMessagesMap] = useState<Record<string, ChatMessage[]>>(() =>
+    typeof window !== 'undefined'
+      ? readLocalJson<Record<string, ChatMessage[]>>(LOCAL_MESSAGES_KEY, {})
+      : {}
+  );
+  const [guestPrompts, setGuestPrompts] = useState<PromptTemplate[]>(() =>
+    typeof window !== 'undefined' ? readLocalJson<PromptTemplate[]>(LOCAL_PROMPTS_KEY, []) : []
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LOCAL_THREADS_KEY, JSON.stringify(guestThreads.slice(0, 80)));
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [guestThreads]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LOCAL_MESSAGES_KEY, JSON.stringify(guestMessagesMap));
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [guestMessagesMap]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LOCAL_PROMPTS_KEY, JSON.stringify(guestPrompts));
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [guestPrompts]);
 
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [input, setInput] = useState('');
@@ -267,40 +313,64 @@ function WorkspaceApp() {
     return () => clearInterval(ticker);
   }, [serverOffsetMs]);
 
-  // Real-time user subscription listener
-  useEffect(() => {
-    if (!user) {
-      setSubscription(null);
-      setSubscriptionEntitlementToken(null);
-      return;
-    }
-    const unsubSub = subscribeUserSubscription(user.uid, (sub) => {
-      setSubscription(sub);
-      setSubscriptionEntitlementToken(sub?.status === 'ACTIVE' ? sub.entitlementToken : null);
+  // Auto-IP subscription & quota sync (works for all visitors with zero login)
+  const syncAutoIpSubscription = useCallback(async () => {
+    try {
+      const snap = await fetchAutoIpPaymentStatus();
+      if (snap.subscription.status !== 'NONE') {
+        setSubscription({
+          userId: snap.visitorId,
+          userEmail: snap.visitorLabel,
+          planId: snap.subscription.planId || '',
+          planName: snap.subscription.planName || 'Premium',
+          status: snap.subscription.active ? 'ACTIVE' : 'EXPIRED',
+          requestId: snap.requests.find((r) => r.status === 'APPROVED')?.id || 'auto_ip',
+          activatedAtMs: snap.subscription.activatedAtMs || 0,
+          expiresAtMs: snap.subscription.expiresAtMs || 0,
+          approvedBy: 'Verified by Server',
+          entitlementToken: snap.subscription.entitlementToken || '',
+          updatedAtMs: snap.serverNowMs,
+        });
+        setSubscriptionEntitlementToken(
+          snap.subscription.active && snap.subscription.entitlementToken
+            ? snap.subscription.entitlementToken
+            : null
+        );
+      } else {
+        setSubscription(null);
+        setSubscriptionEntitlementToken(null);
+      }
       void refreshQuota();
-    });
-    return () => unsubSub();
-  }, [user, refreshQuota]);
+    } catch {
+      // Non-fatal
+    }
+  }, [refreshQuota]);
+
+  useEffect(() => {
+    void syncAutoIpSubscription();
+    const poll = setInterval(() => void syncAutoIpSubscription(), 15_000);
+    return () => clearInterval(poll);
+  }, [syncAutoIpSubscription]);
 
   const isAdminUser = isAdminEmail(user?.email);
   const isPremiumActive = Boolean(
-    subscription &&
+    (subscription &&
       subscription.status === 'ACTIVE' &&
-      subscription.expiresAtMs > liveNowMs
+      subscription.expiresAtMs > liveNowMs) ||
+      quota?.premium?.active
   );
 
-  // Automatically transition expired subscription using trusted server time
+  // Automatically clear expired entitlement token using trusted server time
   useEffect(() => {
     if (
-      user &&
       subscription &&
       subscription.status === 'ACTIVE' &&
       subscription.expiresAtMs <= liveNowMs
     ) {
       setSubscriptionEntitlementToken(null);
-      void markSubscriptionExpiredIfDue(user.uid).then(() => void refreshQuota());
+      void syncAutoIpSubscription();
     }
-  }, [user, subscription, liveNowMs, refreshQuota]);
+  }, [subscription, liveNowMs, syncAutoIpSubscription]);
 
   // Firestore messages listener for selected thread
   useEffect(() => {
@@ -332,23 +402,45 @@ function WorkspaceApp() {
     }
   }, [activeMessages.length, streamingText, streamingThought, isStreaming, activeTab]);
 
-  const handleSignIn = async () => {
+  const handleOpenOwnerAdmin = async () => {
+    if (isAdminUser) {
+      setActiveTab('admin');
+      return;
+    }
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (isAdminEmail(cred.user?.email)) {
+        setActiveTab('admin');
+      } else {
+        await signOut(auth);
+        setAuthError('Owner Admin access is restricted to the site administrator.');
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-in could not be completed.';
+      const msg = err instanceof Error ? err.message : 'Admin authentication could not be completed.';
       if (!msg.includes('popup-closed-by-user')) {
         setAuthError(msg);
       }
     }
   };
 
+  // Support ?admin=1 direct owner shortcut
+  useEffect(() => {
+    if (typeof window === 'undefined' || authLoading) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('admin') === '1' && isAdminUser) {
+      setActiveTab('admin');
+    }
+  }, [authLoading, isAdminUser]);
+
   const handleSignOut = async () => {
     try {
       await signOut(auth);
       setActiveThreadId(null);
       setStreamError(null);
+      if (activeTab === 'admin') {
+        setActiveTab('chat');
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
     }
@@ -900,7 +992,6 @@ function WorkspaceApp() {
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         user={user}
         authLoading={authLoading}
-        onSignIn={handleSignIn}
         onSignOut={handleSignOut}
         isAdmin={isAdminUser}
         isPremiumActive={isPremiumActive}
@@ -977,8 +1068,7 @@ function WorkspaceApp() {
           onRenameThread={handleRenameThread}
           onTogglePinThread={handleTogglePinThread}
           onDeleteThread={handleDeleteThread}
-          user={user}
-          onSignIn={handleSignIn}
+          onOpenOwnerAdmin={() => void handleOpenOwnerAdmin()}
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           isAdmin={isAdminUser}
@@ -1040,20 +1130,39 @@ function WorkspaceApp() {
                 className="flex-1 overflow-y-auto"
               >
                 <LibraryView
-                  user={user}
-                  prompts={cloudPrompts}
-                  onSignIn={handleSignIn}
+                  prompts={user ? cloudPrompts : guestPrompts}
                   onSavePrompt={async (prompt, isEdit) => {
-                    if (!user) return;
-                    if (isEdit) {
-                      await updatePromptTemplate(user.uid, prompt.id, prompt);
+                    if (user) {
+                      if (isEdit) {
+                        await updatePromptTemplate(user.uid, prompt.id, prompt);
+                      } else {
+                        await savePromptTemplate(user.uid, prompt);
+                      }
                     } else {
-                      await savePromptTemplate(user.uid, prompt);
+                      const now = Date.now();
+                      setGuestPrompts((prev) =>
+                        isEdit
+                          ? prev.map((p) =>
+                              p.id === prompt.id ? { ...p, ...prompt, updatedAtMs: now } : p
+                            )
+                          : [
+                              {
+                                ...prompt,
+                                ownerId: 'auto_ip',
+                                createdAtMs: now,
+                                updatedAtMs: now,
+                              },
+                              ...prev,
+                            ]
+                      );
                     }
                   }}
                   onDeletePrompt={async (promptId) => {
-                    if (!user) return;
-                    await deletePromptTemplate(user.uid, promptId);
+                    if (user) {
+                      await deletePromptTemplate(user.uid, promptId);
+                    } else {
+                      setGuestPrompts((prev) => prev.filter((p) => p.id !== promptId));
+                    }
                   }}
                   onLaunchPrompt={handleLaunchFromView}
                 />
@@ -1070,9 +1179,7 @@ function WorkspaceApp() {
                 className="flex-1 overflow-y-auto"
               >
                 <PremiumView
-                  user={user}
-                  onSignIn={handleSignIn}
-                  onRefreshQuota={() => void refreshQuota()}
+                  onRefreshQuota={() => void syncAutoIpSubscription()}
                   onBackToChat={() => setActiveTab('chat')}
                 />
               </motion.div>
@@ -1161,27 +1268,14 @@ function WorkspaceApp() {
                         />
                       </motion.div>
 
-                      {!user && (
-                        <motion.div
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          transition={{ duration: 0.35, delay: 0.16 }}
-                          className="mt-8 flex items-center justify-center gap-2 text-[12px] text-[#9CA3AF]"
-                        >
-                          <ShieldCheck className="w-4 h-4 text-[#60A5FA]" />
-                          <span>
-                            Guest session active —{' '}
-                            <button
-                              type="button"
-                              onClick={handleSignIn}
-                              className="text-white underline underline-offset-4 hover:text-[#60A5FA] cursor-pointer"
-                            >
-                              sign in with Google
-                            </button>{' '}
-                            to persist threads in your cloud workspace.
-                          </span>
-                        </motion.div>
-                      )}
+                      <motion.p
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{ duration: 0.35, delay: 0.16 }}
+                        className="mt-7 text-center text-[12px] text-[#9CA3AF]"
+                      >
+                        Auto-IP instant session · No account or login required
+                      </motion.p>
 
                       <motion.p
                         initial={{ opacity: 0, y: 6 }}
@@ -1306,10 +1400,18 @@ function WorkspaceApp() {
         isGenerating={shareGenerating}
         error={shareError}
         onClose={() => setShareModalOpen(false)}
-        onSignIn={() => {
-          setShareModalOpen(false);
-          void handleSignIn();
+        onCopyConversation={async () => {
+          if (!activeThread || activeMessages.length === 0) return;
+          const text = activeMessages
+            .map((m) => `${m.role === 'user' ? 'User' : 'Future Fuck AI'}:\n${m.content}`)
+            .join('\n\n---\n\n');
+          try {
+            await navigator.clipboard.writeText(`# ${activeThread.title}\n\n${text}`);
+          } catch {
+            // Clipboard unavailable
+          }
         }}
+        onExportMarkdown={handleExportMarkdown}
         onRevoke={handleRevokeShare}
         onOpenPreview={handlePreviewShare}
       />

@@ -65,8 +65,54 @@ export const DEFAULT_PREMIUM_PLANS: DefaultPlanSeed[] = [
   },
 ];
 
+export interface StoredPaymentRequest {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  planId: string;
+  planName: string;
+  amount: number;
+  durationMinutes: number;
+  utr: string;
+  screenshotData: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  rejectionReason: string;
+  reviewedBy: string;
+  submittedAtMs: number;
+  reviewedAtMs?: number;
+  activatedAtMs?: number;
+  expiresAtMs?: number;
+}
+
+export interface StoredPaymentHistoryItem {
+  id: string;
+  requestId: string;
+  userId: string;
+  userEmail: string;
+  planId: string;
+  planName: string;
+  amount: number;
+  durationMinutes: number;
+  utr: string;
+  status: 'APPROVED' | 'REJECTED';
+  remarks: string;
+  reviewedBy: string;
+  createdAtMs: number;
+}
+
+export interface StoredAdminLogItem {
+  id: string;
+  action: string;
+  actorEmail: string;
+  targetId: string;
+  detail: string;
+  createdAtMs: number;
+}
+
 export interface ServerSubscriptionRecord {
   userId: string;
+  userEmail?: string;
   planId: string;
   planName: string;
   requestId: string;
@@ -91,6 +137,9 @@ interface PaymentStoreState {
   processedRequests: Record<string, ProcessedPaymentRecord>;
   usedUtrs: Record<string, string>;
   subscriptions: Record<string, ServerSubscriptionRecord>;
+  paymentRequests: Record<string, StoredPaymentRequest>;
+  paymentHistory: StoredPaymentHistoryItem[];
+  adminLogs: StoredAdminLogItem[];
 }
 
 let storeState: PaymentStoreState = loadPaymentStore();
@@ -108,6 +157,12 @@ function loadPaymentStore(): PaymentStoreState {
         usedUtrs: raw.usedUtrs && typeof raw.usedUtrs === 'object' ? raw.usedUtrs : {},
         subscriptions:
           raw.subscriptions && typeof raw.subscriptions === 'object' ? raw.subscriptions : {},
+        paymentRequests:
+          raw.paymentRequests && typeof raw.paymentRequests === 'object'
+            ? raw.paymentRequests
+            : {},
+        paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory : [],
+        adminLogs: Array.isArray(raw.adminLogs) ? raw.adminLogs : [],
       };
     }
   } catch {
@@ -117,6 +172,9 @@ function loadPaymentStore(): PaymentStoreState {
     processedRequests: {},
     usedUtrs: {},
     subscriptions: {},
+    paymentRequests: {},
+    paymentHistory: [],
+    adminLogs: [],
   };
 }
 
@@ -213,7 +271,118 @@ const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_UTR_RE = /^[a-zA-Z0-9_-]{6,40}$/;
 
 export function normalizeUtr(raw: string): string {
-  return raw.trim().toUpperCase().replace(/\s+/g, '');
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+}
+
+export function formatIpLabel(userId: string): string {
+  if (userId.startsWith('ip_')) {
+    return `Auto-IP (${userId.slice(3, 11).toUpperCase()})`;
+  }
+  return `Session (${userId.slice(0, 8)})`;
+}
+
+export interface SubmitAutoIpPaymentInput {
+  planId: string;
+  planName: string;
+  amount: number;
+  durationMinutes: number;
+  utr: string;
+  screenshotData?: string;
+  payerLabel?: string;
+}
+
+export function submitAutoIpPaymentRequest(
+  callerUserId: string,
+  input: SubmitAutoIpPaymentInput
+): { ok: true; request: StoredPaymentRequest } | { ok: false; status: number; error: string } {
+  if (!VALID_ID_RE.test(callerUserId)) {
+    return { ok: false, status: 400, error: 'Invalid visitor session.' };
+  }
+
+  const planId = typeof input.planId === 'string' ? input.planId.trim() : '';
+  const planName = typeof input.planName === 'string' ? input.planName.trim().slice(0, 60) : '';
+  const utr = normalizeUtr(typeof input.utr === 'string' ? input.utr : '');
+  const amount = Math.floor(Number(input.amount));
+  const durationMinutes = Math.floor(Number(input.durationMinutes));
+  const screenshotData =
+    typeof input.screenshotData === 'string' &&
+    input.screenshotData.startsWith('data:image/') &&
+    input.screenshotData.length <= 450_000
+      ? input.screenshotData
+      : '';
+  const payerLabel =
+    typeof input.payerLabel === 'string' && input.payerLabel.trim()
+      ? input.payerLabel.trim().slice(0, 80)
+      : formatIpLabel(callerUserId);
+
+  if (!VALID_ID_RE.test(planId) || !planName) {
+    return { ok: false, status: 400, error: 'Please select a valid premium plan.' };
+  }
+  if (!VALID_UTR_RE.test(utr)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Enter a valid UTR / UPI Reference Number (6-40 letters/digits).',
+    };
+  }
+  if (!Number.isInteger(amount) || amount < 1 || amount > 100_000) {
+    return { ok: false, status: 400, error: 'Invalid plan payment amount.' };
+  }
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 525_600) {
+    return { ok: false, status: 400, error: 'Invalid plan duration.' };
+  }
+
+  if (storeState.usedUtrs[utr]) {
+    return {
+      ok: false,
+      status: 409,
+      error: `UTR "${utr}" has already been submitted. Duplicate UTR submissions are blocked.`,
+    };
+  }
+
+  const nowMs = Date.now();
+  const requestId = `req_${nowMs.toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+  const reqRecord: StoredPaymentRequest = {
+    id: requestId,
+    userId: callerUserId,
+    userEmail: formatIpLabel(callerUserId),
+    userName: payerLabel,
+    planId,
+    planName,
+    amount,
+    durationMinutes,
+    utr,
+    screenshotData,
+    status: 'PENDING',
+    rejectionReason: '',
+    reviewedBy: '',
+    submittedAtMs: nowMs,
+  };
+
+  storeState.usedUtrs[utr] = requestId;
+  storeState.paymentRequests[requestId] = reqRecord;
+
+  // Keep memory bounded if huge traffic arrives
+  const reqIds = Object.keys(storeState.paymentRequests);
+  if (reqIds.length > 2000) {
+    const oldest = reqIds
+      .map((id) => storeState.paymentRequests[id])
+      .sort((a, b) => a.submittedAtMs - b.submittedAtMs)
+      .slice(0, 200);
+    for (const old of oldest) {
+      if (old.status !== 'PENDING') {
+        delete storeState.paymentRequests[old.id];
+      }
+    }
+  }
+
+  schedulePersistStore();
+  recordTelemetryEvent(
+    'PAYMENT_SUBMITTED',
+    `${payerLabel} submitted ₹${amount} (${planName}) UTR=${utr}`
+  );
+
+  return { ok: true, request: reqRecord };
 }
 
 export interface ApprovalInput {
@@ -284,7 +453,6 @@ export function issuePaymentApproval(
 
   const serverNowMs = Date.now();
   const currentSub = storeState.subscriptions[userId];
-  // If user already holds unexpired active time, extend cleanly from current expiration or start now
   const baseStartMs =
     currentSub && currentSub.expiresAtMs > serverNowMs ? currentSub.expiresAtMs : serverNowMs;
   const activatedAtMs = serverNowMs;
@@ -301,6 +469,11 @@ export function issuePaymentApproval(
   };
   const entitlementToken = signSubscriptionEntitlement(claims);
 
+  const userEmailLabel =
+    typeof input.userEmail === 'string' && input.userEmail.trim()
+      ? input.userEmail.trim().slice(0, 120)
+      : formatIpLabel(userId);
+
   storeState.processedRequests[requestId] = {
     requestId,
     userId,
@@ -313,6 +486,7 @@ export function issuePaymentApproval(
   storeState.usedUtrs[utr] = requestId;
   storeState.subscriptions[userId] = {
     userId,
+    userEmail: userEmailLabel,
     planId,
     planName,
     requestId,
@@ -321,6 +495,49 @@ export function issuePaymentApproval(
     approvedBy: adminEmail,
     entitlementToken,
   };
+
+  if (storeState.paymentRequests[requestId]) {
+    storeState.paymentRequests[requestId] = {
+      ...storeState.paymentRequests[requestId],
+      status: 'APPROVED',
+      reviewedBy: adminEmail,
+      reviewedAtMs: serverNowMs,
+      activatedAtMs,
+      expiresAtMs,
+    };
+  }
+
+  storeState.paymentHistory.unshift({
+    id: requestId,
+    requestId,
+    userId,
+    userEmail: userEmailLabel,
+    planId,
+    planName,
+    amount,
+    durationMinutes,
+    utr,
+    status: 'APPROVED',
+    remarks: 'Approved after manual UPI verification',
+    reviewedBy: adminEmail,
+    createdAtMs: serverNowMs,
+  });
+  if (storeState.paymentHistory.length > 500) {
+    storeState.paymentHistory.length = 500;
+  }
+
+  storeState.adminLogs.unshift({
+    id: `log_${serverNowMs.toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    action: 'APPROVE_PAYMENT',
+    actorEmail: adminEmail,
+    targetId: requestId,
+    detail: `Approved ₹${amount} (${planName}) for ${userEmailLabel} | UTR: ${utr}`,
+    createdAtMs: serverNowMs,
+  });
+  if (storeState.adminLogs.length > 500) {
+    storeState.adminLogs.length = 500;
+  }
+
   schedulePersistStore();
 
   recordTelemetryEvent(
@@ -367,6 +584,8 @@ export function recordPaymentRejection(
   }
 
   const serverNowMs = Date.now();
+  const storedReq = storeState.paymentRequests[requestId];
+
   storeState.processedRequests[requestId] = {
     requestId,
     userId,
@@ -380,6 +599,48 @@ export function recordPaymentRejection(
   if (utr && VALID_UTR_RE.test(utr)) {
     storeState.usedUtrs[utr] = requestId;
   }
+
+  if (storedReq) {
+    storeState.paymentRequests[requestId] = {
+      ...storedReq,
+      status: 'REJECTED',
+      rejectionReason: reason,
+      reviewedBy: adminEmail,
+      reviewedAtMs: serverNowMs,
+    };
+  }
+
+  storeState.paymentHistory.unshift({
+    id: requestId,
+    requestId,
+    userId,
+    userEmail: storedReq?.userEmail || formatIpLabel(userId),
+    planId: storedReq?.planId || 'unknown',
+    planName: storedReq?.planName || 'Plan',
+    amount,
+    durationMinutes: storedReq?.durationMinutes || 0,
+    utr: utr || 'N/A',
+    status: 'REJECTED',
+    remarks: reason,
+    reviewedBy: adminEmail,
+    createdAtMs: serverNowMs,
+  });
+  if (storeState.paymentHistory.length > 500) {
+    storeState.paymentHistory.length = 500;
+  }
+
+  storeState.adminLogs.unshift({
+    id: `log_${serverNowMs.toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    action: 'REJECT_PAYMENT',
+    actorEmail: adminEmail,
+    targetId: requestId,
+    detail: `Rejected ₹${amount} UTR=${utr || 'n/a'} | Reason: ${reason}`,
+    createdAtMs: serverNowMs,
+  });
+  if (storeState.adminLogs.length > 500) {
+    storeState.adminLogs.length = 500;
+  }
+
   schedulePersistStore();
 
   recordTelemetryEvent(
@@ -399,25 +660,27 @@ export interface SubscriptionVerificationResult {
   activatedAtMs?: number;
   expiresAtMs?: number;
   remainingMs: number;
+  entitlementToken?: string;
 }
 
 export function checkActiveSubscription(
-  verifiedUid: string | null,
+  callerUserId: string | null,
   entitlementToken?: string | null
 ): SubscriptionVerificationResult {
   const serverNowMs = Date.now();
-  if (!verifiedUid) {
+  if (!callerUserId) {
     return { serverNowMs, active: false, status: 'NONE', remainingMs: 0 };
   }
 
-  const stored = storeState.subscriptions[verifiedUid] || null;
+  const stored = storeState.subscriptions[callerUserId] || null;
   const claims = verifySubscriptionEntitlement(entitlementToken);
-  const validClaims = claims && claims.uid === verifiedUid ? claims : null;
+  const validClaims = claims && claims.uid === callerUserId ? claims : null;
 
   let bestPlanId: string | undefined;
   let bestPlanName: string | undefined;
   let bestActivatedAtMs: number | undefined;
   let bestExpiresAtMs: number | undefined;
+  let bestToken: string | undefined;
 
   if (stored && validClaims) {
     if (stored.expiresAtMs >= validClaims.expMs) {
@@ -425,22 +688,26 @@ export function checkActiveSubscription(
       bestPlanName = stored.planName;
       bestActivatedAtMs = stored.activatedAtMs;
       bestExpiresAtMs = stored.expiresAtMs;
+      bestToken = stored.entitlementToken;
     } else {
       bestPlanId = validClaims.pid;
       bestPlanName = validClaims.pname;
       bestActivatedAtMs = validClaims.iatMs;
       bestExpiresAtMs = validClaims.expMs;
+      bestToken = entitlementToken?.trim() || undefined;
     }
   } else if (stored) {
     bestPlanId = stored.planId;
     bestPlanName = stored.planName;
     bestActivatedAtMs = stored.activatedAtMs;
     bestExpiresAtMs = stored.expiresAtMs;
+    bestToken = stored.entitlementToken;
   } else if (validClaims) {
     bestPlanId = validClaims.pid;
     bestPlanName = validClaims.pname;
     bestActivatedAtMs = validClaims.iatMs;
     bestExpiresAtMs = validClaims.expMs;
+    bestToken = entitlementToken?.trim() || undefined;
   }
 
   if (!bestExpiresAtMs || !bestActivatedAtMs) {
@@ -470,5 +737,51 @@ export function checkActiveSubscription(
     activatedAtMs: bestActivatedAtMs,
     expiresAtMs: bestExpiresAtMs,
     remainingMs,
+    entitlementToken: bestToken,
+  };
+}
+
+export function getVisitorPaymentSnapshot(
+  callerUserId: string,
+  entitlementToken?: string | null
+) {
+  const subscription = checkActiveSubscription(callerUserId, entitlementToken);
+  const requests = Object.values(storeState.paymentRequests)
+    .filter((r) => r.userId === callerUserId)
+    .sort((a, b) => b.submittedAtMs - a.submittedAtMs);
+  const history = storeState.paymentHistory
+    .filter((h) => h.userId === callerUserId)
+    .slice(0, 50);
+
+  return {
+    visitorId: callerUserId,
+    visitorLabel: formatIpLabel(callerUserId),
+    serverNowMs: subscription.serverNowMs,
+    subscription,
+    requests,
+    history,
+  };
+}
+
+export function getAdminPaymentsSnapshot() {
+  const serverNowMs = Date.now();
+  const requests = Object.values(storeState.paymentRequests).sort(
+    (a, b) => b.submittedAtMs - a.submittedAtMs
+  );
+  const subscriptions = Object.values(storeState.subscriptions)
+    .map((s) => ({
+      ...s,
+      userEmail: s.userEmail || formatIpLabel(s.userId),
+      status: (s.expiresAtMs > serverNowMs ? 'ACTIVE' : 'EXPIRED') as 'ACTIVE' | 'EXPIRED',
+      updatedAtMs: s.activatedAtMs,
+    }))
+    .sort((a, b) => b.activatedAtMs - a.activatedAtMs);
+
+  return {
+    serverNowMs,
+    requests,
+    subscriptions,
+    history: storeState.paymentHistory,
+    logs: storeState.adminLogs,
   };
 }

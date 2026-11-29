@@ -15,15 +15,25 @@ import {
   isCallerBanned,
   refundDailyQuota,
   reserveDailyQuota,
+  resolveAutoIpUserId,
   securityHeadersMiddleware,
   validateChatPayload,
   verifyFirebaseUser,
 } from './server/security.ts';
-import { getAdminConfig, incrementTelemetry } from './server/adminStore.ts';
+import {
+  getAdminConfig,
+  getTelemetrySnapshot,
+  incrementTelemetry,
+  unbanTarget,
+  updateAdminConfig,
+} from './server/adminStore.ts';
 import {
   checkActiveSubscription,
+  getAdminPaymentsSnapshot,
+  getVisitorPaymentSnapshot,
   issuePaymentApproval,
   recordPaymentRejection,
+  submitAutoIpPaymentRequest,
 } from './server/paymentStore.ts';
 import {
   handleTelegramWebhookRequest,
@@ -32,9 +42,11 @@ import {
   stopTelegramAdminBot,
 } from './server/telegramAdmin.ts';
 import {
+  clearAllRouteCooldowns,
   getActiveRoutesCount,
   getProviderConfigSummary,
   getPublicModels,
+  getRouteHealthSnapshot,
   streamWithAutoRouting,
 } from './server/aiRouter.ts';
 
@@ -84,17 +96,60 @@ async function startServer() {
 
   app.get('/api/subscription/status', generalApiLimiter, async (req: Request, res: Response) => {
     const authUser = await verifyFirebaseUser(req);
+    const callerKey = authUser?.uid || resolveAutoIpUserId(req);
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    const verification = checkActiveSubscription(callerKey, subToken);
+    res.json({
+      ...verification,
+      visitorId: callerKey,
+      isAdmin: authUser ? isAuthorizedAdminEmail(authUser.email) : false,
+    });
+  });
+
+  app.get('/api/payments/my-status', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    const callerKey = authUser?.uid || resolveAutoIpUserId(req);
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    res.json(getVisitorPaymentSnapshot(callerKey, subToken));
+  });
+
+  app.post('/api/payments/submit', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    const callerKey = authUser?.uid || resolveAutoIpUserId(req);
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const result = submitAutoIpPaymentRequest(callerKey, {
+      planId: String(b.planId || ''),
+      planName: String(b.planName || ''),
+      amount: Number(b.amount),
+      durationMinutes: Number(b.durationMinutes),
+      utr: String(b.utr || ''),
+      screenshotData: typeof b.screenshotData === 'string' ? b.screenshotData : '',
+      payerLabel: typeof b.payerLabel === 'string' ? b.payerLabel : '',
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    void notifyAdminsSecurityAlert(
+      'NEW AUTO-IP UPI PAYMENT PENDING',
+      `Visitor: ${result.request.userName} (${result.request.userEmail})\nPlan: ${result.request.planName} (₹${result.request.amount})\nUTR: ${result.request.utr}\nRequest ID: ${result.request.id}\nApprove in Admin Panel -> Payment Requests.`
+    );
+    res.json({ ok: true, request: result.request, serverNowMs: Date.now() });
+  });
+
+  app.get('/api/admin/payments', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
     if (!authUser) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const tokenHeader = req.headers['x-subscription-token'];
-    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
-    const verification = checkActiveSubscription(authUser.uid, subToken);
-    res.json({
-      ...verification,
-      isAdmin: isAuthorizedAdminEmail(authUser.email),
-    });
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+    res.json(getAdminPaymentsSnapshot());
   });
 
   app.post('/api/payments/notify-submission', generalApiLimiter, async (req: Request, res: Response) => {
@@ -180,6 +235,79 @@ async function startServer() {
     res.json(result);
   });
 
+  app.get('/api/admin/state', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+    res.json({
+      config: getAdminConfig(),
+      telemetry: getTelemetrySnapshot(),
+      routes: getRouteHealthSnapshot(),
+      providers: getProviderConfigSummary(),
+      serverNowMs: Date.now(),
+    });
+  });
+
+  app.post('/api/admin/config', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const updated = updateAdminConfig({
+      maintenanceMode: typeof b.maintenanceMode === 'boolean' ? b.maintenanceMode : undefined,
+      maintenanceMessage:
+        typeof b.maintenanceMessage === 'string' ? b.maintenanceMessage : undefined,
+      dailyQuotaLimit:
+        typeof b.dailyQuotaLimit === 'number' ? b.dailyQuotaLimit : undefined,
+      announcement: typeof b.announcement === 'string' ? b.announcement : undefined,
+      forcedModel: typeof b.forcedModel === 'string' ? b.forcedModel : undefined,
+      codePowerBoost: typeof b.codePowerBoost === 'boolean' ? b.codePowerBoost : undefined,
+    });
+    res.json({ ok: true, config: updated });
+  });
+
+  app.post('/api/admin/clear-cooldowns', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+    const cleared = clearAllRouteCooldowns();
+    res.json({ ok: true, cleared, routes: getRouteHealthSnapshot() });
+  });
+
+  app.post('/api/admin/unban', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const key = typeof b.key === 'string' ? b.key : '';
+    const removed = unbanTarget(key);
+    res.json({ ok: removed, config: getAdminConfig() });
+  });
+
   app.get('/api/quota', generalApiLimiter, async (req: Request, res: Response) => {
     incrementTelemetry('api');
     const authUser = await verifyFirebaseUser(req);
@@ -189,7 +317,8 @@ async function startServer() {
     const adminCfg = getAdminConfig();
     const tokenHeader = req.headers['x-subscription-token'];
     const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
-    const premium = checkActiveSubscription(verifiedUid, subToken);
+    const effectiveSubUid = verifiedUid || resolveAutoIpUserId(req);
+    const premium = checkActiveSubscription(effectiveSubUid, subToken);
     res.json({
       ...status,
       authenticated: Boolean(verifiedUid),
@@ -282,7 +411,8 @@ async function startServer() {
 
     const tokenHeader = req.headers['x-subscription-token'];
     const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
-    const premiumCheck = checkActiveSubscription(verifiedUid, subToken);
+    const effectiveSubUid = verifiedUid || resolveAutoIpUserId(req);
+    const premiumCheck = checkActiveSubscription(effectiveSubUid, subToken);
     const hasActivePremium = premiumCheck.active;
 
     let quotaKeys: string[] = [];

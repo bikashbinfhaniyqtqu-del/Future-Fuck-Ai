@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  Activity,
   AlertTriangle,
   Check,
   CheckCircle2,
@@ -8,14 +9,19 @@ import {
   Clock,
   CreditCard,
   Eye,
+  History,
   Loader2,
   Plus,
   QrCode,
+  RefreshCw,
   Save,
+  Server,
   ShieldAlert,
   Sparkles,
   Trash2,
   Upload,
+  Users,
+  Wallet,
   X,
   XCircle,
 } from 'lucide-react';
@@ -26,11 +32,18 @@ import {
   PaymentRequest,
   PaymentSettings,
   PremiumPlan,
+  UserSubscription,
 } from '../types/ai';
 import {
+  AdminRuntimeStateResponse,
   approvePaymentRequestAtomic,
+  clearModelRouteCooldowns,
   compressImageToDataUrl,
   deletePremiumPlan,
+  fetchAdminBackendPayments,
+  fetchAdminRuntimeState,
+  fetchTrustedServerNowMs,
+  formatCountdown,
   formatDurationLabel,
   isAdminEmail,
   rejectPaymentRequestAtomic,
@@ -39,16 +52,26 @@ import {
   seedDefaultPremiumPlans,
   subscribeAdminLogs,
   subscribeAllPaymentRequests,
+  subscribeAllSubscriptions,
   subscribePaymentHistory,
   subscribePaymentSettings,
   subscribePremiumPlans,
+  updateAdminRuntimeConfig,
 } from '../services/paymentService';
 
 interface AdminDashboardViewProps {
   user: User | null;
 }
 
-type AdminSectionTab = 'queue' | 'settings' | 'plans' | 'logs';
+type AdminSectionTab =
+  | 'queue'
+  | 'qr'
+  | 'upi'
+  | 'plans'
+  | 'subscriptions'
+  | 'history'
+  | 'logs'
+  | 'system';
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) => {
   const authorized = isAdminEmail(user?.email);
@@ -59,10 +82,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   const [settings, setSettings] = useState<PaymentSettings | null>(null);
   const [plans, setPlans] = useState<PremiumPlan[]>([]);
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
+  const [subscriptions, setSubscriptions] = useState<UserSubscription[]>([]);
   const [history, setHistory] = useState<PaymentHistoryItem[]>([]);
   const [logs, setLogs] = useState<AdminLogItem[]>([]);
 
-  // Settings form state
+  const [backendRequests, setBackendRequests] = useState<PaymentRequest[]>([]);
+  const [backendSubscriptions, setBackendSubscriptions] = useState<UserSubscription[]>([]);
+  const [backendHistory, setBackendHistory] = useState<PaymentHistoryItem[]>([]);
+  const [backendLogs, setBackendLogs] = useState<AdminLogItem[]>([]);
+
+  // Server clock offset for accurate live countdowns in Subscriptions tab
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
+
+  // Settings form state (shared by QR tab and UPI/Checkout tab)
   const [upiId, setUpiId] = useState('');
   const [merchantName, setMerchantName] = useState('');
   const [qrImageData, setQrImageData] = useState('');
@@ -90,8 +123,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   const [rejectRemarks, setRejectRemarks] = useState('');
   const [previewImage, setPreviewImage] = useState<string | null>(null);
 
+  // Server & AI runtime controls state
+  const [runtimeState, setRuntimeState] = useState<AdminRuntimeStateResponse | null>(null);
+  const [loadingRuntime, setLoadingRuntime] = useState(false);
+  const [savingRuntime, setSavingRuntime] = useState(false);
+  const [runtimeFeedback, setRuntimeFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+  const [dailyQuotaInput, setDailyQuotaInput] = useState('2');
+  const [maintenanceInput, setMaintenanceInput] = useState(false);
+  const [maintenanceMsgInput, setMaintenanceMsgInput] = useState('');
+  const [announcementInput, setAnnouncementInput] = useState('');
+  const [codeBoostInput, setCodeBoostInput] = useState(true);
+
   useEffect(() => {
     if (!authorized) return;
+
+    void fetchTrustedServerNowMs().then((serverNow) => {
+      setServerOffsetMs(serverNow - Date.now());
+    });
+
+    const timer = window.setInterval(() => {
+      setNowTickMs(Date.now());
+    }, 1000);
 
     const unsubSettings = subscribePaymentSettings((data) => {
       setSettings(data);
@@ -105,27 +157,121 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
     });
     const unsubPlans = subscribePremiumPlans(true, setPlans);
     const unsubReqs = subscribeAllPaymentRequests(setRequests);
+    const unsubSubs = subscribeAllSubscriptions(setSubscriptions);
     const unsubHist = subscribePaymentHistory(null, setHistory);
     const unsubLogs = subscribeAdminLogs(setLogs);
 
+    const syncBackendPayments = async () => {
+      try {
+        const snap = await fetchAdminBackendPayments();
+        setBackendRequests(snap.requests);
+        setBackendSubscriptions(snap.subscriptions);
+        setBackendHistory(snap.history);
+        setBackendLogs(snap.logs);
+      } catch {
+        // Non-fatal; Firestore listeners continue
+      }
+    };
+    void syncBackendPayments();
+    const backendPoll = window.setInterval(() => void syncBackendPayments(), 6000);
+
     return () => {
+      window.clearInterval(timer);
+      window.clearInterval(backendPoll);
       unsubSettings();
       unsubPlans();
       unsubReqs();
+      unsubSubs();
       unsubHist();
       unsubLogs();
     };
   }, [authorized]);
 
+  const loadRuntimeState = async () => {
+    setLoadingRuntime(true);
+    setRuntimeFeedback(null);
+    try {
+      const data = await fetchAdminRuntimeState();
+      setRuntimeState(data);
+      setDailyQuotaInput(String(data.config.dailyQuotaLimit));
+      setMaintenanceInput(data.config.maintenanceMode);
+      setMaintenanceMsgInput(data.config.maintenanceMessage);
+      setAnnouncementInput(data.config.announcement);
+      setCodeBoostInput(data.config.codePowerBoost);
+    } catch (err) {
+      setRuntimeFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Could not fetch server state.',
+      });
+    } finally {
+      setLoadingRuntime(false);
+    }
+  };
+
+  useEffect(() => {
+    if (authorized && sectionTab === 'system') {
+      void loadRuntimeState();
+    }
+  }, [authorized, sectionTab]);
+
+  const mergedRequests = useMemo(() => {
+    const map = new Map<string, PaymentRequest>();
+    for (const r of requests) map.set(r.id, r);
+    for (const r of backendRequests) {
+      if (!map.has(r.id)) map.set(r.id, r);
+      else {
+        const prev = map.get(r.id)!;
+        if (r.status !== 'PENDING' && prev.status === 'PENDING') map.set(r.id, r);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.submittedAtMs - a.submittedAtMs);
+  }, [requests, backendRequests]);
+
+  const mergedSubscriptions = useMemo(() => {
+    const map = new Map<string, UserSubscription>();
+    for (const s of subscriptions) map.set(s.userId, s);
+    for (const s of backendSubscriptions) {
+      const prev = map.get(s.userId);
+      if (!prev || s.expiresAtMs > prev.expiresAtMs) map.set(s.userId, s);
+    }
+    return Array.from(map.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }, [subscriptions, backendSubscriptions]);
+
+  const mergedHistory = useMemo(() => {
+    const map = new Map<string, PaymentHistoryItem>();
+    for (const h of history) map.set(h.id, h);
+    for (const h of backendHistory) {
+      if (!map.has(h.id)) map.set(h.id, h);
+    }
+    return Array.from(map.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }, [history, backendHistory]);
+
+  const mergedLogs = useMemo(() => {
+    const map = new Map<string, AdminLogItem>();
+    for (const l of logs) map.set(l.id, l);
+    for (const l of backendLogs) {
+      if (!map.has(l.id)) map.set(l.id, l);
+    }
+    return Array.from(map.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }, [logs, backendLogs]);
+
   const pendingCount = useMemo(
-    () => requests.filter((r) => r.status === 'PENDING').length,
-    [requests]
+    () => mergedRequests.filter((r) => r.status === 'PENDING').length,
+    [mergedRequests]
+  );
+
+  const trustedNowMs = nowTickMs + serverOffsetMs;
+
+  const activeSubsCount = useMemo(
+    () =>
+      mergedSubscriptions.filter((s) => s.status === 'ACTIVE' && s.expiresAtMs > trustedNowMs).length,
+    [mergedSubscriptions, trustedNowMs]
   );
 
   const filteredRequests = useMemo(() => {
-    if (queueFilter === 'ALL') return requests;
-    return requests.filter((r) => r.status === queueFilter);
-  }, [requests, queueFilter]);
+    if (queueFilter === 'ALL') return mergedRequests;
+    return mergedRequests.filter((r) => r.status === queueFilter);
+  }, [mergedRequests, queueFilter]);
 
   if (!authorized || !user?.email) {
     return (
@@ -157,8 +303,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
     }
   };
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveSettings = async (e?: React.FormEvent, successMsg?: string) => {
+    if (e) e.preventDefault();
     setSavingSettings(true);
     setSettingsFeedback(null);
     try {
@@ -169,7 +315,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         instructions: instructions.trim(),
         paymentsEnabled,
       });
-      setSettingsFeedback({ type: 'ok', msg: 'Payment settings saved and published live.' });
+      setSettingsFeedback({
+        type: 'ok',
+        msg: successMsg || 'Settings saved and published live.',
+      });
     } catch (err) {
       setSettingsFeedback({
         type: 'err',
@@ -246,11 +395,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
     }
   };
 
+  const refreshBackendQueue = async () => {
+    try {
+      const snap = await fetchAdminBackendPayments();
+      setBackendRequests(snap.requests);
+      setBackendSubscriptions(snap.subscriptions);
+      setBackendHistory(snap.history);
+      setBackendLogs(snap.logs);
+    } catch {
+      // Ignore refresh error
+    }
+  };
+
   const handleApprove = async (reqItem: PaymentRequest) => {
     setProcessingId(reqItem.id);
     setQueueError(null);
     try {
       await approvePaymentRequestAtomic(adminEmail, reqItem);
+      await refreshBackendQueue();
     } catch (err) {
       setQueueError(err instanceof Error ? err.message : 'Approval failed.');
     } finally {
@@ -267,6 +429,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       await rejectPaymentRequestAtomic(adminEmail, rejectModalReq, rejectRemarks);
       setRejectModalReq(null);
       setRejectRemarks('');
+      await refreshBackendQueue();
     } catch (err) {
       setQueueError(err instanceof Error ? err.message : 'Rejection failed.');
     } finally {
@@ -274,76 +437,146 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
     }
   };
 
+  const handleSaveRuntimeConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRuntime(true);
+    setRuntimeFeedback(null);
+    try {
+      const updated = await updateAdminRuntimeConfig({
+        dailyQuotaLimit: Math.max(0, Math.min(500, Math.floor(Number(dailyQuotaInput) || 0))),
+        maintenanceMode: maintenanceInput,
+        maintenanceMessage: maintenanceMsgInput.trim(),
+        announcement: announcementInput.trim(),
+        codePowerBoost: codeBoostInput,
+      });
+      setRuntimeState((prev) => (prev ? { ...prev, config: updated } : prev));
+      setRuntimeFeedback({ type: 'ok', msg: 'Server & AI controls updated live.' });
+    } catch (err) {
+      setRuntimeFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Failed to save server controls.',
+      });
+    } finally {
+      setSavingRuntime(false);
+    }
+  };
+
+  const handleClearCooldowns = async () => {
+    setSavingRuntime(true);
+    setRuntimeFeedback(null);
+    try {
+      const result = await clearModelRouteCooldowns();
+      setRuntimeState((prev) => (prev ? { ...prev, routes: result.routes } : prev));
+      setRuntimeFeedback({
+        type: 'ok',
+        msg: `Cleared ${result.cleared} route cooldowns. All active AI routes reset.`,
+      });
+    } catch (err) {
+      setRuntimeFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Could not clear cooldowns.',
+      });
+    } finally {
+      setSavingRuntime(false);
+    }
+  };
+
+  const adminSections: Array<{
+    id: AdminSectionTab;
+    label: string;
+    meta: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'queue', label: 'Payment Requests', meta: `${pendingCount} pending`, icon: Clock },
+    { id: 'qr', label: 'UPI QR Code', meta: qrImageData ? 'Uploaded' : 'Not set', icon: QrCode },
+    { id: 'upi', label: 'UPI ID & Checkout', meta: paymentsEnabled ? 'Enabled' : 'Disabled', icon: Wallet },
+    { id: 'plans', label: 'Premium Plans', meta: `${plans.length} plans`, icon: CreditCard },
+    { id: 'subscriptions', label: 'Active Users', meta: `${activeSubsCount} active`, icon: Users },
+    { id: 'history', label: 'Payment History', meta: `${mergedHistory.length} records`, icon: History },
+    { id: 'logs', label: 'Admin Logs', meta: `${mergedLogs.length} entries`, icon: ClipboardList },
+    { id: 'system', label: 'Server & AI Controls', meta: 'Routes & Quota', icon: Server },
+  ];
+
   return (
-    <div className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-7">
+    <div className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.06] pb-5">
         <div>
           <p className="text-[12px] font-medium text-[#60A5FA] uppercase tracking-wider mb-1">
             Admin Control Center
           </p>
-          <h1 className="text-[26px] sm:text-[30px] font-medium tracking-tight text-white">
-            UPI Payments &amp; Subscription Admin
+          <h1 className="text-[24px] sm:text-[30px] font-medium tracking-tight text-white">
+            Admin Panel
           </h1>
-          <p className="text-[13px] text-[#9CA3AF] mt-1">
-            Verify manual UPI transactions, configure QR &amp; UPI ID, and manage time-based plans.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 text-[12px]">
-          <span className="px-3 py-1.5 rounded-full bg-[#151515] border border-white/10 text-[#D1D5DB]">
-            Pending: <strong className="text-amber-300">{pendingCount}</strong>
-          </span>
-          <span className="px-3 py-1.5 rounded-full bg-[#151515] border border-white/10 text-[#D1D5DB]">
-            Checkout:{' '}
-            <strong className={settings?.paymentsEnabled ? 'text-emerald-400' : 'text-red-400'}>
-              {settings?.paymentsEnabled ? 'Enabled' : 'Disabled'}
-            </strong>
-          </span>
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-[#9CA3AF] mt-1.5">
+            <span>Pending: {pendingCount}</span>
+            <span aria-hidden="true">·</span>
+            <span>Active Premium: {activeSubsCount}</span>
+            <span aria-hidden="true">·</span>
+            <span className={settings?.paymentsEnabled ? 'text-emerald-400' : 'text-red-400'}>
+              Checkout {settings?.paymentsEnabled ? 'Enabled' : 'Disabled'}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Admin Sub-Navigation */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {(
-          [
-            { id: 'queue', label: `Verification Queue (${pendingCount})`, icon: Clock },
-            { id: 'settings', label: 'Payment Settings & QR', icon: QrCode },
-            { id: 'plans', label: `Plans (${plans.length})`, icon: CreditCard },
-            { id: 'logs', label: 'History & Audit Logs', icon: ClipboardList },
-          ] as const
-        ).map((tab) => {
+      {/* Separate Dedicated Admin Section Buttons Grid */}
+      <nav
+        aria-label="Admin sections"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+      >
+        {adminSections.map((tab) => {
           const Icon = tab.icon;
           const active = sectionTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSectionTab(tab.id)}
-              className={`h-10 px-4 rounded-full text-[13px] font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              onClick={() => {
+                setSectionTab(tab.id);
+                setSettingsFeedback(null);
+              }}
+              className={`min-h-[54px] px-3.5 py-2.5 rounded-2xl text-left flex items-center gap-3 transition-colors cursor-pointer border ${
                 active
-                  ? 'bg-[#1989CE] text-white'
-                  : 'bg-[#0A0A0B] border border-white/[0.08] text-[#9CA3AF] hover:text-white'
+                  ? 'bg-[#1989CE] border-[#1989CE] text-white shadow-[0_6px_24px_rgba(25,137,206,0.28)]'
+                  : 'bg-[#0A0A0B] border-white/[0.08] text-[#D1D5DB] hover:bg-[#151515] hover:text-white'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
+              <span
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  active ? 'bg-white/15 text-white' : 'bg-[#151515] text-[#60A5FA]'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium leading-tight truncate">
+                  {tab.label}
+                </span>
+                <span
+                  className={`block text-[11px] mt-0.5 truncate ${
+                    active ? 'text-white/80' : 'text-[#9CA3AF]'
+                  }`}
+                >
+                  {tab.meta}
+                </span>
+              </span>
             </button>
           );
         })}
-      </div>
+      </nav>
 
       {/* SECTION 1: PAYMENT VERIFICATION QUEUE */}
       {sectionTab === 'queue' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-1.5 p-1 rounded-full bg-[#0A0A0B] border border-white/[0.08]">
+            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[#0A0A0B] border border-white/[0.08] w-full sm:w-auto">
               {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setQueueFilter(st)}
-                  className={`h-8 px-3.5 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
+                  className={`h-9 px-3 rounded-xl text-[12px] font-medium cursor-pointer transition-colors ${
                     queueFilter === st
                       ? 'bg-[#151515] text-white'
                       : 'text-[#9CA3AF] hover:text-white'
@@ -383,12 +616,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               {filteredRequests.map((item) => {
                 const isPending = item.status === 'PENDING';
                 const busy = processingId === item.id;
-                const badgeCls =
+                const statusTone =
                   item.status === 'APPROVED'
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    ? 'text-emerald-400'
                     : item.status === 'REJECTED'
-                      ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+                      ? 'text-red-400'
+                      : 'text-amber-300';
 
                 return (
                   <div
@@ -396,16 +629,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     className="rounded-[22px] bg-[#0A0A0B] border border-white/[0.08] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div className="space-y-2 min-w-0 flex-1">
-                      <div className="flex items-center gap-2.5 flex-wrap">
-                        <span className="text-[16px] font-semibold text-white">
+                      <div className="flex items-center gap-2.5 flex-wrap text-[14px]">
+                        <span className="text-[17px] font-semibold text-white">
                           ₹{item.amount}
                         </span>
-                        <span className="text-[14px] text-[#60A5FA] font-medium">
+                        <span className="text-[#60A5FA] font-medium">
                           {item.planName} ({formatDurationLabel(item.durationMinutes)})
                         </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCls}`}
-                        >
+                        <span aria-hidden="true" className="text-[#4B5563]">·</span>
+                        <span className={`text-[12px] font-semibold ${statusTone}`}>
                           {item.status}
                         </span>
                       </div>
@@ -439,7 +671,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                         <button
                           type="button"
                           onClick={() => setPreviewImage(item.screenshotData)}
-                          className="h-9 px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[#E6E6E6] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-10 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#E6E6E6] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>View Receipt</span>
@@ -452,7 +684,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                             type="button"
                             disabled={busy}
                             onClick={() => void handleApprove(item)}
-                            className="h-9 px-4 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            className="h-10 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             {busy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -468,7 +700,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                               setRejectModalReq(item);
                               setRejectRemarks('Transaction not received / invalid UTR');
                             }}
-                            className="h-9 px-4 rounded-full bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                            className="h-10 px-4 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             <span>Reject</span>
@@ -484,136 +716,168 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         </div>
       )}
 
-      {/* SECTION 2: PAYMENT SETTINGS & QR CODE */}
-      {sectionTab === 'settings' && (
+      {/* SECTION 2: DEDICATED UPI QR CODE MANAGER */}
+      {sectionTab === 'qr' && (
+        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
+          <div className="border-b border-white/[0.06] pb-4">
+            <h2 className="text-[18px] font-medium text-white">Personal UPI QR Code</h2>
+            <p className="text-[13px] text-[#9CA3AF] mt-0.5">
+              Upload or replace your UPI QR image. Saved QR codes publish instantly to the Premium checkout page.
+            </p>
+          </div>
+
+          <input
+            ref={qrInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => void handleQrUpload(e)}
+            className="hidden"
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+            <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-6 flex flex-col items-center justify-center min-h-[270px]">
+              {qrImageData ? (
+                <div className="rounded-xl bg-white p-3 max-w-[230px]">
+                  <img
+                    src={qrImageData}
+                    alt="Uploaded UPI QR preview"
+                    className="w-full h-auto rounded object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="text-center space-y-2 text-[#9CA3AF]">
+                  <QrCode className="w-12 h-12 text-[#60A5FA] mx-auto" />
+                  <p className="text-[14px] text-white font-medium">No QR Code Uploaded</p>
+                  <p className="text-[12px]">Upload a PNG, JPG, or WebP screenshot of your UPI QR.</p>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <div className="flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => qrInputRef.current?.click()}
+                  className="h-11 px-5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4 text-[#60A5FA]" />
+                  <span>{qrImageData ? 'Choose New QR Image' : 'Upload UPI QR Image'}</span>
+                </button>
+
+                {qrImageData && (
+                  <button
+                    type="button"
+                    onClick={() => setQrImageData('')}
+                    className="h-11 px-5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200 text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Remove Current QR</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={savingSettings}
+                  onClick={() => void handleSaveSettings(undefined, 'UPI QR code saved live.')}
+                  className="h-11 px-5 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {savingSettings ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>Save &amp; Publish QR Code</span>
+                </button>
+              </div>
+
+              {settingsFeedback && (
+                <div
+                  className={`rounded-xl px-4 py-3 text-[13px] border ${
+                    settingsFeedback.type === 'ok'
+                      ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-200'
+                      : 'bg-red-950/40 border-red-500/30 text-red-200'
+                  }`}
+                >
+                  {settingsFeedback.msg}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3: DEDICATED UPI ID & CHECKOUT SETTINGS */}
+      {sectionTab === 'upi' && (
         <form
-          onSubmit={(e) => void handleSaveSettings(e)}
-          className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-6"
+          onSubmit={(e) => void handleSaveSettings(e, 'UPI ID and checkout settings saved live.')}
+          className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5"
         >
           <div className="flex items-center justify-between gap-4 flex-wrap border-b border-white/[0.06] pb-4">
             <div>
-              <h2 className="text-[18px] font-medium text-white">Manual UPI Payment Settings</h2>
-              <p className="text-[12px] text-[#9CA3AF] mt-0.5">
-                Your QR code and UPI ID appear automatically on the user Premium Purchase page.
+              <h2 className="text-[18px] font-medium text-white">UPI ID &amp; Checkout Switch</h2>
+              <p className="text-[13px] text-[#9CA3AF] mt-0.5">
+                Configure your receiving UPI ID, payee name, instructions, and manual payment availability.
               </p>
             </div>
 
-            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={paymentsEnabled}
-                onChange={(e) => setPaymentsEnabled(e.target.checked)}
-                className="w-4 h-4 accent-[#1989CE]"
-              />
-              <span className="text-[13px] font-medium text-white">
-                Enable Manual UPI Payments
-              </span>
-            </label>
+            <button
+              type="button"
+              onClick={() => setPaymentsEnabled((prev) => !prev)}
+              className={`h-10 px-4 rounded-xl text-[13px] font-medium inline-flex items-center gap-2 cursor-pointer border transition-colors ${
+                paymentsEnabled
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-red-500/15 border-red-500/40 text-red-300'
+              }`}
+            >
+              <span>{paymentsEnabled ? 'Manual Payments: ENABLED' : 'Manual Payments: DISABLED'}</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* QR Upload & Preview */}
-            <div className="lg:col-span-5 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="block text-[13px] font-medium text-[#E6E6E6]">UPI ID</label>
+              <input
+                type="text"
+                value={upiId}
+                onChange={(e) => setUpiId(e.target.value)}
+                placeholder="yourname@okaxis / yournumber@paytm"
+                maxLength={120}
+                className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[14px] font-mono text-white outline-none focus:border-[#1989CE]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
               <label className="block text-[13px] font-medium text-[#E6E6E6]">
-                Personal UPI QR Code
+                Merchant / Payee Name
               </label>
               <input
-                ref={qrInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => void handleQrUpload(e)}
-                className="hidden"
+                type="text"
+                value={merchantName}
+                onChange={(e) => setMerchantName(e.target.value)}
+                placeholder="Bikash Bindhani"
+                maxLength={120}
+                className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[14px] text-white outline-none focus:border-[#1989CE]"
               />
-
-              <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-4 flex flex-col items-center justify-center gap-4 min-h-[260px]">
-                {qrImageData ? (
-                  <>
-                    <div className="rounded-xl bg-white p-2.5 max-w-[210px]">
-                      <img
-                        src={qrImageData}
-                        alt="Uploaded UPI QR preview"
-                        className="w-full h-auto rounded object-contain"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => qrInputRef.current?.click()}
-                        className="h-9 px-4 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Replace QR</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setQrImageData('')}
-                        className="h-9 px-3 rounded-full bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[12px] cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => qrInputRef.current?.click()}
-                    className="flex flex-col items-center gap-2 text-[#9CA3AF] hover:text-white cursor-pointer"
-                  >
-                    <QrCode className="w-10 h-10 text-[#60A5FA]" />
-                    <span className="text-[13px] font-medium">Upload UPI QR Code Image</span>
-                    <span className="text-[11px]">PNG, JPG, or WebP</span>
-                  </button>
-                )}
-              </div>
             </div>
+          </div>
 
-            {/* UPI ID & Instructions */}
-            <div className="lg:col-span-7 space-y-4">
-              <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#E6E6E6]">UPI ID</label>
-                <input
-                  type="text"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  placeholder="yourname@okaxis / yournumber@paytm"
-                  maxLength={120}
-                  className="w-full h-11 px-4 rounded-2xl bg-[#151515] border border-white/[0.1] text-[14px] font-mono text-white outline-none focus:border-[#1989CE]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#E6E6E6]">
-                  Merchant / Payee Name
-                </label>
-                <input
-                  type="text"
-                  value={merchantName}
-                  onChange={(e) => setMerchantName(e.target.value)}
-                  placeholder="Bikash Bindhani"
-                  maxLength={120}
-                  className="w-full h-11 px-4 rounded-2xl bg-[#151515] border border-white/[0.1] text-[14px] text-white outline-none focus:border-[#1989CE]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-[13px] font-medium text-[#E6E6E6]">
-                  Payment Instructions
-                </label>
-                <textarea
-                  rows={4}
-                  value={instructions}
-                  onChange={(e) => setInstructions(e.target.value)}
-                  placeholder="1. Scan QR or copy UPI ID and pay the exact plan amount.&#10;2. Enter your 12-digit UTR number after payment.&#10;3. Wait for manual verification (usually 1-5 mins)."
-                  maxLength={2000}
-                  className="w-full p-4 rounded-2xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y"
-                />
-              </div>
-            </div>
+          <div className="space-y-1.5">
+            <label className="block text-[13px] font-medium text-[#E6E6E6]">
+              Payment Instructions Shown to Users
+            </label>
+            <textarea
+              rows={4}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="1. Scan QR or copy UPI ID and pay the exact plan amount.&#10;2. Enter your 12-digit UTR number after payment.&#10;3. Wait for manual verification (usually 1-5 mins)."
+              maxLength={2000}
+              className="w-full p-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y"
+            />
           </div>
 
           {settingsFeedback && (
             <div
-              className={`rounded-2xl px-4 py-3 text-[13px] border ${
+              className={`rounded-xl px-4 py-3 text-[13px] border ${
                 settingsFeedback.type === 'ok'
                   ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-200'
                   : 'bg-red-950/40 border-red-500/30 text-red-200'
@@ -627,23 +891,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
             <button
               type="submit"
               disabled={savingSettings}
-              className="h-11 px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer"
+              className="h-11 px-6 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer"
             >
               {savingSettings ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Save className="w-4 h-4" />
               )}
-              <span>Save Payment Settings</span>
+              <span>Save UPI &amp; Checkout Settings</span>
             </button>
           </div>
         </form>
       )}
 
-      {/* SECTION 3: MANAGE PREMIUM PLANS */}
+      {/* SECTION 4: MANAGE PREMIUM PLANS */}
       {sectionTab === 'plans' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Plan Editor Form */}
           <form
             onSubmit={(e) => void handleSavePlan(e)}
             className="lg:col-span-5 rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-4"
@@ -755,11 +1018,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-1 flex-wrap">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <button
                 type="submit"
                 disabled={savingPlan}
-                className="h-10 px-5 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>{editingPlanId ? 'Update Plan' : 'Add Plan'}</span>
@@ -769,15 +1032,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 type="button"
                 disabled={savingPlan}
                 onClick={() => void handleSeedDefaults()}
-                className="h-10 px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-[#E6E6E6] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#E6E6E6] text-[12px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#60A5FA]" />
-                <span>Load Default 5 Plans</span>
+                <span>Seed 5 Plans</span>
               </button>
             </div>
           </form>
 
-          {/* Existing Plans List */}
           <div className="lg:col-span-7 rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
             <h2 className="text-[17px] font-medium text-white">Configured Plans</h2>
             {plans.length === 0 ? (
@@ -785,8 +1047,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto" />
                 <p className="text-[14px] text-white">No plans stored in database yet</p>
                 <p className="text-[12px] text-[#9CA3AF]">
-                  Click &ldquo;Load Default 5 Plans&rdquo; to publish Mini, Basic, Standard, Pro,
-                  and Weekly immediately.
+                  Click &ldquo;Seed 5 Plans&rdquo; to publish Mini, Basic, Standard, Pro, and Weekly immediately.
                 </p>
               </div>
             ) : (
@@ -797,16 +1058,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 flex items-center justify-between gap-3 flex-wrap"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[15px] font-semibold text-white">{p.name}</span>
-                        <span className="text-[14px] font-semibold text-[#60A5FA]">₹{p.priceInr}</span>
+                      <div className="flex items-center gap-2 text-[14px]">
+                        <span className="font-semibold text-white">{p.name}</span>
+                        <span className="font-semibold text-[#60A5FA]">₹{p.priceInr}</span>
                         <span className="text-[12px] text-[#9CA3AF]">
                           · {formatDurationLabel(p.durationMinutes)}
                         </span>
                         {!p.active && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-[#9CA3AF]">
-                            Hidden
-                          </span>
+                          <span className="text-[11px] text-amber-300">· Hidden</span>
                         )}
                       </div>
                       <p className="text-[12px] text-[#9CA3AF] mt-0.5">{p.description}</p>
@@ -816,14 +1075,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                       <button
                         type="button"
                         onClick={() => startEditPlan(p)}
-                        className="h-8 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-white text-[12px] cursor-pointer"
+                        className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-white text-[12px] cursor-pointer"
                       >
                         Edit
                       </button>
                       <button
                         type="button"
                         onClick={() => void deletePremiumPlan(adminEmail, p.id, p.name)}
-                        className="w-8 h-8 rounded-full bg-red-500/10 hover:bg-red-500/20 text-red-300 inline-flex items-center justify-center cursor-pointer"
+                        className="w-9 h-9 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-300 inline-flex items-center justify-center cursor-pointer"
                         aria-label={`Delete ${p.name}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -837,69 +1096,312 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         </div>
       )}
 
-      {/* SECTION 4: PAYMENT HISTORY & ADMIN AUDIT LOGS */}
-      {sectionTab === 'logs' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
-            <h2 className="text-[17px] font-medium text-white">Verified Payment Ledger</h2>
-            {history.length === 0 ? (
-              <p className="text-[13px] text-[#9CA3AF]">No finalized payment records yet.</p>
-            ) : (
-              <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
-                {history.map((h) => (
-                  <div
-                    key={h.id}
-                    className="rounded-2xl bg-[#151515] border border-white/[0.06] p-3.5 text-[12px] space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-white">
-                        {h.planName} · ₹{h.amount}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                          h.status === 'APPROVED'
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-red-500/15 text-red-300'
-                        }`}
-                      >
-                        {h.status}
-                      </span>
-                    </div>
-                    <p className="text-[#9CA3AF]">
-                      {h.userEmail} · UTR <span className="font-mono text-[#D1D5DB]">{h.utr}</span>
-                    </p>
-                    <p className="text-[#9CA3AF]">
-                      By {h.reviewedBy} · {new Date(h.createdAtMs).toLocaleString()}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
+      {/* SECTION 5: LIVE PREMIUM SUBSCRIPTIONS */}
+      {sectionTab === 'subscriptions' && (
+        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-4">
+          <div className="border-b border-white/[0.06] pb-3">
+            <h2 className="text-[18px] font-medium text-white">User Subscriptions</h2>
+            <p className="text-[13px] text-[#9CA3AF]">
+              Real-time subscription status and server-synced countdown for every premium user.
+            </p>
           </div>
 
-          <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
-            <h2 className="text-[17px] font-medium text-white">Admin Audit Logs</h2>
-            {logs.length === 0 ? (
-              <p className="text-[13px] text-[#9CA3AF]">No admin audit entries recorded yet.</p>
-            ) : (
-              <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
-                {logs.map((log) => (
+          {mergedSubscriptions.length === 0 ? (
+            <p className="text-[13px] text-[#9CA3AF] py-6 text-center">
+              No active or expired subscriptions recorded yet.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {mergedSubscriptions.map((sub) => {
+                const remainingMs = Math.max(0, sub.expiresAtMs - trustedNowMs);
+                const isLive = sub.status === 'ACTIVE' && remainingMs > 0;
+                return (
                   <div
-                    key={log.id}
-                    className="rounded-2xl bg-[#151515] border border-white/[0.06] p-3.5 text-[12px] space-y-1"
+                    key={sub.userId}
+                    className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[#60A5FA] font-medium">{log.action}</span>
-                      <span className="text-[11px] text-[#9CA3AF]">
-                        {new Date(log.createdAtMs).toLocaleString()}
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap text-[14px]">
+                        <span className="font-medium text-white truncate">{sub.userEmail}</span>
+                        <span className="text-[#4B5563]">·</span>
+                        <span className="text-[#60A5FA] font-medium">{sub.planName}</span>
+                        <span className="text-[#4B5563]">·</span>
+                        <span className={isLive ? 'text-emerald-400 font-semibold text-[12px]' : 'text-red-400 text-[12px]'}>
+                          {isLive ? 'ACTIVE' : 'EXPIRED'}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[#9CA3AF]">
+                        Activated: {new Date(sub.activatedAtMs).toLocaleString()} · Expires:{' '}
+                        {new Date(sub.expiresAtMs).toLocaleString()}
+                      </p>
+                      <p className="text-[11px] text-[#9CA3AF] font-mono truncate">
+                        Approved by {sub.approvedBy} · Req {sub.requestId}
+                      </p>
+                    </div>
+
+                    <div className="shrink-0 text-right">
+                      <span className="block text-[11px] text-[#9CA3AF]">Remaining</span>
+                      <span
+                        className={`font-mono text-[16px] font-semibold ${
+                          isLive ? 'text-emerald-300' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        {isLive ? formatCountdown(remainingMs) : '00:00:00'}
                       </span>
                     </div>
-                    <p className="text-[#E6E6E6]">{log.detail}</p>
-                    <p className="text-[11px] text-[#9CA3AF]">Actor: {log.actorEmail}</p>
                   </div>
-                ))}
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 6: PAYMENT HISTORY LEDGER */}
+      {sectionTab === 'history' && (
+        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
+          <div className="border-b border-white/[0.06] pb-3">
+            <h2 className="text-[18px] font-medium text-white">Verified Payment Ledger</h2>
+            <p className="text-[13px] text-[#9CA3AF]">
+              Immutable record of all approved and rejected UPI transactions.
+            </p>
+          </div>
+          {mergedHistory.length === 0 ? (
+            <p className="text-[13px] text-[#9CA3AF] py-6 text-center">
+              No finalized payment records yet.
+            </p>
+          ) : (
+            <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+              {mergedHistory.map((h) => (
+                <div
+                  key={h.id}
+                  className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 text-[13px] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-white">
+                      {h.planName} · ₹{h.amount}
+                    </span>
+                    <span
+                      className={`text-[12px] font-semibold ${
+                        h.status === 'APPROVED' ? 'text-emerald-400' : 'text-red-400'
+                      }`}
+                    >
+                      {h.status}
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#D1D5DB]">
+                    {h.userEmail} · UTR <span className="font-mono text-amber-300">{h.utr}</span>
+                  </p>
+                  <p className="text-[12px] text-[#9CA3AF]">
+                    Reviewed by {h.reviewedBy} · {new Date(h.createdAtMs).toLocaleString()}
+                  </p>
+                  {h.remarks && (
+                    <p className="text-[12px] text-[#9CA3AF]">Remarks: {h.remarks}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 7: ADMIN AUDIT LOGS */}
+      {sectionTab === 'logs' && (
+        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
+          <div className="border-b border-white/[0.06] pb-3">
+            <h2 className="text-[18px] font-medium text-white">Admin Audit Logs</h2>
+            <p className="text-[13px] text-[#9CA3AF]">
+              Tamper-proof trail of settings edits, plan updates, approvals, and rejections.
+            </p>
+          </div>
+          {mergedLogs.length === 0 ? (
+            <p className="text-[13px] text-[#9CA3AF] py-6 text-center">
+              No admin audit entries recorded yet.
+            </p>
+          ) : (
+            <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+              {mergedLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 text-[12px] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-mono text-[#60A5FA] font-semibold">{log.action}</span>
+                    <span className="text-[11px] text-[#9CA3AF]">
+                      {new Date(log.createdAtMs).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="text-[#E6E6E6]">{log.detail}</p>
+                  <p className="text-[11px] text-[#9CA3AF]">Actor: {log.actorEmail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 8: SERVER & AI RUNTIME CONTROLS */}
+      {sectionTab === 'system' && (
+        <div className="space-y-5">
+          <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-3 flex-wrap border-b border-white/[0.06] pb-4">
+              <div>
+                <h2 className="text-[18px] font-medium text-white">Server &amp; AI Controls</h2>
+                <p className="text-[13px] text-[#9CA3AF] mt-0.5">
+                  Manage free daily Q&amp;A limit, maintenance switch, route cooldowns, and live providers.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingRuntime}
+                  onClick={() => void loadRuntimeState()}
+                  className="h-10 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingRuntime ? 'animate-spin' : ''}`} />
+                  <span>Refresh Status</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingRuntime}
+                  onClick={() => void handleClearCooldowns()}
+                  className="h-10 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>Reset Model Cooldowns</span>
+                </button>
+              </div>
+            </div>
+
+            {runtimeState && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[13px]">
+                <div className="rounded-xl bg-[#151515] border border-white/[0.06] p-3.5">
+                  <span className="block text-[11px] text-[#9CA3AF]">Configured AI Providers</span>
+                  <p className="text-white font-medium mt-1">
+                    Groq: {runtimeState.providers.groq ? 'Ready' : 'Off'} · OpenRouter:{' '}
+                    {runtimeState.providers.openrouter ? 'Ready' : 'Off'}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#151515] border border-white/[0.06] p-3.5">
+                  <span className="block text-[11px] text-[#9CA3AF]">Session Requests</span>
+                  <p className="text-white font-medium mt-1">
+                    Chats: {runtimeState.telemetry.totalChatRequests} · Failovers:{' '}
+                    {runtimeState.telemetry.totalRefusalFailovers}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#151515] border border-white/[0.06] p-3.5">
+                  <span className="block text-[11px] text-[#9CA3AF]">Server Uptime</span>
+                  <p className="text-white font-medium mt-1">
+                    {Math.floor(runtimeState.telemetry.uptimeSec / 60)}m{' '}
+                    {runtimeState.telemetry.uptimeSec % 60}s · Banned: {runtimeState.telemetry.banCount}
+                  </p>
+                </div>
               </div>
             )}
+
+            <form onSubmit={(e) => void handleSaveRuntimeConfig(e)} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-medium text-[#E6E6E6]">
+                    Daily Free Q&amp;A Limit (Non-Premium Users)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={dailyQuotaInput}
+                    onChange={(e) => setDailyQuotaInput(e.target.value)}
+                    className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[14px] text-white outline-none focus:border-[#1989CE]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-medium text-[#E6E6E6]">
+                    Quick Mode Switches
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMaintenanceInput((p) => !p)}
+                      className={`h-11 px-3 rounded-xl text-[12px] font-medium border cursor-pointer ${
+                        maintenanceInput
+                          ? 'bg-red-500/20 border-red-500/40 text-red-200'
+                          : 'bg-[#151515] border-white/[0.1] text-[#D1D5DB]'
+                      }`}
+                    >
+                      Maintenance: {maintenanceInput ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCodeBoostInput((p) => !p)}
+                      className={`h-11 px-3 rounded-xl text-[12px] font-medium border cursor-pointer ${
+                        codeBoostInput
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          : 'bg-[#151515] border-white/[0.1] text-[#D1D5DB]'
+                      }`}
+                    >
+                      Code Boost: {codeBoostInput ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium text-[#E6E6E6]">
+                  Site Announcement Banner (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={announcementInput}
+                  onChange={(e) => setAnnouncementInput(e.target.value)}
+                  placeholder="Optional notice shown to users on the site"
+                  className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                />
+              </div>
+
+              {maintenanceInput && (
+                <div className="space-y-1.5">
+                  <label className="block text-[13px] font-medium text-[#E6E6E6]">
+                    Maintenance Notice Message
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={280}
+                    value={maintenanceMsgInput}
+                    onChange={(e) => setMaintenanceMsgInput(e.target.value)}
+                    className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                  />
+                </div>
+              )}
+
+              {runtimeFeedback && (
+                <div
+                  className={`rounded-xl px-4 py-3 text-[13px] border ${
+                    runtimeFeedback.type === 'ok'
+                      ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-200'
+                      : 'bg-red-950/40 border-red-500/30 text-red-200'
+                  }`}
+                >
+                  {runtimeFeedback.msg}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingRuntime}
+                  className="h-11 px-6 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {savingRuntime ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>Save Server Controls</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -940,14 +1442,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               <button
                 type="button"
                 onClick={() => setRejectModalReq(null)}
-                className="h-9 px-4 rounded-full bg-white/[0.06] text-[13px] text-white cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-white/[0.06] text-[13px] text-white cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={processingId === rejectModalReq.id}
-                className="h-9 px-4 rounded-full bg-red-500 hover:bg-red-400 text-white text-[13px] font-medium cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-red-500 hover:bg-red-400 text-white text-[13px] font-medium cursor-pointer"
               >
                 Confirm Rejection
               </button>

@@ -553,6 +553,11 @@ function resolveQuotaContext(
   };
 }
 
+export function resolveAutoIpUserId(req: Request): string {
+  const ipHash = hashValue(getClientIp(req));
+  return `ip_${ipHash}`;
+}
+
 export function isCallerBanned(
   req: Request,
   verifiedUid: string | null

@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { User } from 'firebase/auth';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   BrainCircuit,
@@ -358,9 +357,7 @@ const STARTER_TEMPLATES: Omit<PromptTemplate, 'ownerId' | 'createdAtMs' | 'updat
 ];
 
 interface LibraryViewProps {
-  user: User | null;
   prompts: PromptTemplate[];
-  onSignIn: () => void;
   onSavePrompt: (
     prompt: Omit<PromptTemplate, 'ownerId' | 'createdAtMs' | 'updatedAtMs'>,
     isEdit: boolean
@@ -370,9 +367,7 @@ interface LibraryViewProps {
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
-  user,
   prompts,
-  onSignIn,
   onSavePrompt,
   onDeletePrompt,
   onLaunchPrompt,
@@ -413,10 +408,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [prompts, search, categoryFilter]);
 
   const openCreateModal = () => {
-    if (!user) {
-      onSignIn();
-      return;
-    }
     setEditingId(null);
     setTitle('');
     setCategory('Engineering');
@@ -472,7 +463,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <div className="space-y-2">
           <h1 className="text-[28px] sm:text-[36px] leading-[1.11] font-normal text-white">Prompt Library</h1>
           <p className="text-[15px] sm:text-[16px] text-[#E6E6E6]">
-            Reusable instructions and reasoning templates synced to your account.
+            Reusable instructions and reasoning templates saved automatically on this device.
           </p>
         </div>
         <button
@@ -481,7 +472,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           className="h-10 sm:h-11 px-5 sm:px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] sm:text-[14px] font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>{user ? 'New Template' : 'Sign in to Save'}</span>
+          <span>New Template</span>
         </button>
       </div>
 

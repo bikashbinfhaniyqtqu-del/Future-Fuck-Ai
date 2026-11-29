@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { User } from 'firebase/auth';
-import { PanelLeft, LogOut, User as UserIcon } from 'lucide-react';
+import { PanelLeft, LogOut, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { WorkspaceTab } from '../types/ai';
 import { BrandLogo } from './BrandLogo';
@@ -11,7 +11,6 @@ interface TopNavProps {
   onToggleSidebar: () => void;
   user: User | null;
   authLoading: boolean;
-  onSignIn: () => void;
   onSignOut: () => void;
   isAdmin?: boolean;
   isPremiumActive?: boolean;
@@ -31,7 +30,6 @@ export const TopNav: React.FC<TopNavProps> = ({
   onToggleSidebar,
   user,
   authLoading,
-  onSignIn,
   onSignOut,
   isAdmin = false,
   isPremiumActive = false,
@@ -110,11 +108,11 @@ export const TopNav: React.FC<TopNavProps> = ({
         })}
       </nav>
 
-      {/* Zone 3: 1 primary action */}
+      {/* Zone 3: Admin account menu (when signed in) or subtle Auto-IP / Premium status */}
       <div className="flex items-center shrink-0 relative" ref={menuRef}>
         {authLoading ? (
-          <div className="h-10 w-28 rounded-full bg-white/[0.06] animate-pulse" />
-        ) : user ? (
+          <div className="h-9 w-20 rounded-full bg-white/[0.04] animate-pulse" />
+        ) : user && isAdmin ? (
           <>
             <motion.button
               type="button"
@@ -136,7 +134,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 </span>
               )}
               <span className="max-w-[130px] truncate">
-                {user.displayName?.split(' ')[0] || 'Account'}
+                {user.displayName?.split(' ')[0] || 'Admin'}
               </span>
             </motion.button>
 
@@ -151,10 +149,21 @@ export const TopNav: React.FC<TopNavProps> = ({
                 >
                   <div className="px-3 py-2 border-b border-white/[0.06] mb-1.5">
                     <p className="text-[14px] font-medium text-white truncate">
-                      {user.displayName || 'Signed in'}
+                      {user.displayName || 'Owner Admin'}
                     </p>
                     <p className="text-[12px] text-[#9CA3AF] truncate">{user.email}</p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSelectTab('admin');
+                    }}
+                    className="w-full h-10 px-3 mb-1 rounded-full flex items-center gap-2.5 text-[14px] text-[#60A5FA] hover:text-white hover:bg-[#1989CE]/20 transition-colors duration-150 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Admin Panel</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -171,15 +180,22 @@ export const TopNav: React.FC<TopNavProps> = ({
             </AnimatePresence>
           </>
         ) : (
-          <motion.button
+          <button
             type="button"
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.96 }}
-            onClick={onSignIn}
-            className="h-9 sm:h-10 px-4 sm:px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] sm:text-[14px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_24px_rgba(25,137,206,0.3)]"
+            onClick={() => onSelectTab('premium')}
+            className={`h-8 sm:h-9 px-3.5 sm:px-4 rounded-full text-[12px] sm:text-[13px] font-medium inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isPremiumActive
+                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                : 'bg-[#151515] border-white/[0.08] text-[#E6E6E6] hover:text-white hover:border-white/20'
+            }`}
           >
-            Sign in
-          </motion.button>
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isPremiumActive ? 'bg-emerald-400 animate-pulse' : 'bg-[#60A5FA]'
+              }`}
+            />
+            <span>{isPremiumActive ? 'Unlimited Active' : 'Premium'}</span>
+          </button>
         )}
       </div>
     </header>
