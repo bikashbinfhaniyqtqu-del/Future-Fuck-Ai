@@ -7,13 +7,15 @@ This application is architected for a split production deployment:
 
 ---
 
-## 1. Deploy Backend on Render
+## 1. Deploy Backend on Render (Free Tier)
 
-1. Push this repository to GitHub/GitLab.
+1. Push this repository to a **Private** GitHub/GitLab repo.
 2. In the **Render Dashboard**, click **New + -> Web Service** (or **Blueprint** using `render.yaml`).
 3. Configure the service:
-   - **Runtime**: `Node` (Node 22 is pinned via `.nvmrc` and `render.yaml`)
-   - **Build Command**: `npm ci --omit=dev`
+   - **Root Directory**: `backend`
+   - **Runtime**: `Node` (Node 22.20.0 is pinned via `backend/.nvmrc` and `render.yaml`)
+   - **Instance Type**: `Free`
+   - **Build Command**: `npm install --omit=dev`
    - **Start Command**: `npm start` (executes `node server.ts`)
    - **Health Check Path**: `/api/health`
 4. Add the following **Environment Variables** in Render:

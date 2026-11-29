@@ -1,0 +1,419 @@
+import 'dotenv/config';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import {
+  acquireStreamSlot,
+  autoBanCallerForZeroTolerance,
+  corsMiddleware,
+  createRateLimiter,
+  detectZeroToleranceCsam,
+  getQuotaStatus,
+  isAuthorizedAdminEmail,
+  isCallerBanned,
+  refundDailyQuota,
+  reserveDailyQuota,
+  securityHeadersMiddleware,
+  validateChatPayload,
+  verifyFirebaseUser,
+} from './server/security.ts';
+import { getAdminConfig, incrementTelemetry } from './server/adminStore.ts';
+import {
+  checkActiveSubscription,
+  issuePaymentApproval,
+  recordPaymentRejection,
+} from './server/paymentStore.ts';
+import {
+  handleTelegramWebhookRequest,
+  notifyAdminsSecurityAlert,
+  startTelegramAdminBot,
+  stopTelegramAdminBot,
+} from './server/telegramAdmin.ts';
+import {
+  getActiveRoutesCount,
+  getPublicModels,
+  streamWithAutoRouting,
+} from './server/aiRouter.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  app.use(securityHeadersMiddleware);
+  app.use(corsMiddleware);
+  app.use(express.json({ limit: '12mb' }));
+
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Malformed JSON payload.' });
+      return;
+    }
+    next(err);
+  });
+
+  const generalApiLimiter = createRateLimiter(60, 60_000, 'api-general');
+  const chatStreamLimiter = createRateLimiter(12, 60_000, 'api-chat');
+  const telegramWebhookLimiter = createRateLimiter(120, 60_000, 'tg-webhook');
+
+  app.get('/', (_req: Request, res: Response) => {
+    res.json({ service: 'future-fuck-ai-api', status: 'running' });
+  });
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, uptimeSec: Math.floor(process.uptime()) });
+  });
+
+  app.post('/api/telegram/webhook', telegramWebhookLimiter, (req: Request, res: Response) => {
+    void handleTelegramWebhookRequest(req, res);
+  });
+
+  app.get('/api/server-time', generalApiLimiter, (_req: Request, res: Response) => {
+    res.json({ serverNowMs: Date.now() });
+  });
+
+  app.get('/api/subscription/status', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    const verification = checkActiveSubscription(authUser.uid, subToken);
+    res.json({
+      ...verification,
+      isAdmin: isAuthorizedAdminEmail(authUser.email),
+    });
+  });
+
+  app.post('/api/payments/notify-submission', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const planName = typeof b.planName === 'string' ? b.planName.trim().slice(0, 60) : 'Premium';
+    const amount = Number(b.amount) || 0;
+    const utr = typeof b.utr === 'string' ? b.utr.trim().slice(0, 40) : '';
+    const requestId = typeof b.requestId === 'string' ? b.requestId.trim().slice(0, 64) : '';
+    if (!utr || !requestId || amount < 1) {
+      res.status(400).json({ error: 'Invalid payment notification payload.' });
+      return;
+    }
+    void notifyAdminsSecurityAlert(
+      'NEW UPI PAYMENT PENDING APPROVAL',
+      `User: ${authUser.email}\nPlan: ${planName} (₹${amount})\nUTR: ${utr}\nRequest ID: ${requestId}\nReview & approve in Admin Dashboard.`
+    );
+    res.json({ ok: true, serverNowMs: Date.now() });
+  });
+
+  app.post('/api/payments/approve', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Only authorized administrators can approve payments.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const result = issuePaymentApproval(authUser.email, {
+      requestId: String(b.requestId || ''),
+      userId: String(b.userId || ''),
+      userEmail: String(b.userEmail || ''),
+      planId: String(b.planId || ''),
+      planName: String(b.planName || ''),
+      amount: Number(b.amount),
+      durationMinutes: Number(b.durationMinutes),
+      utr: String(b.utr || ''),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    void notifyAdminsSecurityAlert(
+      'UPI PAYMENT APPROVED',
+      `Admin: ${authUser.email}\nPlan: ${String(b.planName || '')} (₹${Number(b.amount)})\nUTR: ${String(b.utr || '')}\nExpires: ${new Date(result.expiresAtMs).toUTCString()}`
+    );
+    res.json(result);
+  });
+
+  app.post('/api/payments/reject', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Only authorized administrators can reject payments.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const result = recordPaymentRejection(authUser.email, {
+      requestId: String(b.requestId || ''),
+      userId: String(b.userId || ''),
+      utr: String(b.utr || ''),
+      amount: Number(b.amount),
+      reason: String(b.reason || ''),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    void notifyAdminsSecurityAlert(
+      'UPI PAYMENT REJECTED',
+      `Admin: ${authUser.email}\nUTR: ${String(b.utr || '')}\nRemarks: ${String(b.reason || '')}`
+    );
+    res.json(result);
+  });
+
+  app.get('/api/quota', generalApiLimiter, async (req: Request, res: Response) => {
+    incrementTelemetry('api');
+    const authUser = await verifyFirebaseUser(req);
+    const verifiedUid = authUser?.uid ?? null;
+    const status = getQuotaStatus(req, res, verifiedUid);
+    const banStatus = isCallerBanned(req, verifiedUid);
+    const adminCfg = getAdminConfig();
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    const premium = checkActiveSubscription(verifiedUid, subToken);
+    res.json({
+      ...status,
+      authenticated: Boolean(verifiedUid),
+      isAdmin: authUser ? isAuthorizedAdminEmail(authUser.email) : false,
+      premium,
+      serverNowMs: premium.serverNowMs,
+      activeRoutesCount: getActiveRoutesCount(),
+      maintenance: adminCfg.maintenanceMode,
+      maintenanceMessage: adminCfg.maintenanceMode ? adminCfg.maintenanceMessage : '',
+      announcement: adminCfg.announcement,
+      banned: banStatus.banned,
+      banReason: banStatus.banned ? banStatus.reason : undefined,
+    });
+  });
+
+  app.get('/api/models', generalApiLimiter, (_req: Request, res: Response) => {
+    incrementTelemetry('api');
+    res.json({
+      models: getPublicModels(),
+      activeRoutesCount: getActiveRoutesCount(),
+    });
+  });
+
+  app.post('/api/chat/stream', chatStreamLimiter, async (req: Request, res: Response) => {
+    incrementTelemetry('api');
+
+    if (!req.is('application/json')) {
+      res.status(415).json({ error: 'Content-Type must be application/json.' });
+      return;
+    }
+
+    const adminCfg = getAdminConfig();
+    if (adminCfg.maintenanceMode) {
+      res.status(503).json({
+        error: adminCfg.maintenanceMessage,
+        code: 'MAINTENANCE_MODE',
+      });
+      return;
+    }
+
+    const validated = validateChatPayload(req.body);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const verifiedUid = (await verifyFirebaseUser(req))?.uid ?? null;
+    const banStatus = isCallerBanned(req, verifiedUid);
+    if (banStatus.banned) {
+      res.status(403).json({
+        error: banStatus.reason || 'Access permanently suspended by site administrator.',
+        code: 'ACCESS_SUSPENDED',
+      });
+      return;
+    }
+
+    const scanTargets: string[] = [
+      validated.data.systemPrompt,
+      ...validated.data.messages.filter((m) => m.role === 'user').map((m) => m.content),
+    ];
+    if (
+      validated.data.attachment &&
+      (validated.data.attachment.mimeType === 'text/plain' ||
+        validated.data.attachment.mimeType === 'application/json')
+    ) {
+      try {
+        scanTargets.push(
+          Buffer.from(validated.data.attachment.data, 'base64').toString('utf8').slice(0, 16_000)
+        );
+      } catch {
+        // Ignore invalid text attachment
+      }
+    }
+
+    const safetyCheck = detectZeroToleranceCsam(scanTargets);
+    if (safetyCheck.violated) {
+      const reason = 'Zero-Tolerance Violation: CSAM / Child Abuse / Child Exploitation';
+      const bannedLabels = autoBanCallerForZeroTolerance(req, verifiedUid, reason);
+      void notifyAdminsSecurityAlert(
+        'ZERO-TOLERANCE AUTO-BAN TRIGGERED',
+        `Caller automatically blocked for ${safetyCheck.category || 'Child Safety Violation'}.\nTargets: ${bannedLabels.join(', ') || 'IP/Session'}`
+      );
+      res.status(403).json({
+        error:
+          'Your access has been permanently blocked for violating our zero-tolerance child safety policy.',
+        code: 'CSAM_ZERO_TOLERANCE_BAN',
+      });
+      return;
+    }
+
+    const tokenHeader = req.headers['x-subscription-token'];
+    const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
+    const premiumCheck = checkActiveSubscription(verifiedUid, subToken);
+    const hasActivePremium = premiumCheck.active;
+
+    let quotaKeys: string[] = [];
+    let quotaRemaining = 999999;
+
+    if (!hasActivePremium) {
+      const quota = reserveDailyQuota(req, res, verifiedUid);
+      if (!quota.allowed) {
+        res.status(429).json({
+          error:
+            quota.limit <= 0
+              ? 'Daily generation is temporarily paused by administrator.'
+              : `Daily limit of ${quota.limit} Q&A reached. Your quota resets at ${new Date(
+                  quota.resetsAtUtc
+                ).toUTCString()}.`,
+          code: 'DAILY_QUOTA_EXCEEDED',
+          resetsAtUtc: quota.resetsAtUtc,
+        });
+        return;
+      }
+      quotaKeys = quota.keys;
+      quotaRemaining = quota.remaining;
+    }
+
+    const slot = acquireStreamSlot(req);
+    if (!slot.ok) {
+      if (quotaKeys.length > 0) refundDailyQuota(quotaKeys);
+      res.status(503).json({ error: slot.reason });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    });
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 15_000);
+    heartbeat.unref();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    try {
+      const result = await streamWithAutoRouting(validated.data, {
+        signal: abortController.signal,
+        onMeta: (meta) => {
+          sendEvent({
+            type: 'meta',
+            model: meta.model,
+            thinkingLevel: meta.thinkingLevel,
+            remainingQuota: quotaRemaining,
+            premiumActive: hasActivePremium,
+          });
+        },
+        onThought: (text) => {
+          sendEvent({ type: 'thought', text });
+        },
+        onText: (text) => {
+          sendEvent({ type: 'text', text });
+        },
+      });
+
+      if (!result.ok) {
+        if (quotaKeys.length > 0) refundDailyQuota(quotaKeys);
+        sendEvent({
+          type: 'error',
+          status: result.status,
+          message: result.message,
+        });
+      } else {
+        sendEvent({
+          type: 'done',
+          model: result.model,
+          remainingQuota: quotaRemaining,
+          premiumActive: hasActivePremium,
+        });
+      }
+    } catch {
+      if (quotaKeys.length > 0) refundDailyQuota(quotaKeys);
+      sendEvent({
+        type: 'error',
+        status: 500,
+        message: 'Unexpected error while routing your request. Please retry.',
+      });
+    } finally {
+      clearInterval(heartbeat);
+      slot.release();
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
+  app.use((_err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+  });
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Future Fuck AI backend listening on http://0.0.0.0:${PORT}`);
+    void startTelegramAdminBot();
+  });
+
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, draining connections...`);
+    stopTelegramAdminBot();
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+
+startServer().catch((err) => {
+  console.error('Failed to start backend server:', err);
+  process.exit(1);
+});

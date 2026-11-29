@@ -1,9 +1,10 @@
 services:
   - type: web
-    name: uncensored-ai-backend
+    name: future-fuck-ai-backend
     runtime: node
-    plan: starter
-    buildCommand: npm ci --omit=dev
+    rootDir: backend
+    plan: free
+    buildCommand: npm install --omit=dev
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
