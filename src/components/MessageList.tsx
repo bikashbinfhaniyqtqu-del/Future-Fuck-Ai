@@ -122,8 +122,8 @@ const CodeBlock: React.FC<{ className?: string; children?: React.ReactNode }> = 
   };
 
   return (
-    <div className="my-4 rounded-[16px] bg-[#060606] border border-white/[0.08] overflow-hidden w-full max-w-full min-w-0">
-      <div className="px-4 py-2 border-b border-white/[0.06] flex items-center justify-between gap-3 bg-[#0A0A0B]">
+    <div className="my-4 rounded-[16px] bg-[var(--surface-low)] border border-[var(--border-strong)] overflow-hidden w-full max-w-full min-w-0">
+      <div className="px-4 py-2 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3 bg-[var(--surface-card)]">
         <div className="flex items-center gap-2 text-[12px] font-mono text-[#9CA3AF]">
           <span>{language}</span>
           <span aria-hidden="true">·</span>
@@ -192,14 +192,14 @@ const ReasoningTrace: React.FC<{ content: string; isLive?: boolean }> = ({
   if (!content && !isLive) return null;
 
   return (
-    <div className="mb-4 rounded-[20px] bg-[#0A0A0B] border border-white/[0.08] overflow-hidden">
+    <div className="mb-4 rounded-[20px] bg-[var(--surface-card)] border border-[var(--border-strong)] overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <BrainCircuit className={`w-4 h-4 text-[#60A5FA] shrink-0 ${isLive ? 'animate-pulse' : ''}`} />
+          <BrainCircuit className={`w-4 h-4 text-[var(--accent-secondary)] shrink-0 ${isLive ? 'animate-pulse' : ''}`} />
           <span className="text-[13px] font-medium text-[#E6E6E6]">
             {isLive ? 'Thinking in progress' : 'Reasoning trace'}
           </span>

@@ -32,9 +32,9 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
   };
 
   return (
-    <div className="min-h-dvh w-full bg-black text-white flex flex-col overflow-x-hidden">
+    <div className="min-h-dvh w-full bg-[var(--bg-canvas)] text-white flex flex-col overflow-x-hidden transition-colors duration-200">
       {/* Shared Snapshot Header */}
-      <header className="h-14 sm:h-16 px-3 sm:px-6 border-b border-white/[0.06] flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-black/90 backdrop-blur-sm sticky top-0 z-20">
+      <header className="h-14 sm:h-16 px-3 sm:px-6 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-[var(--bg-header)] backdrop-blur-sm sticky top-0 z-20">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
@@ -47,7 +47,7 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="text-[11px] font-medium text-[#60A5FA] inline-flex items-center gap-1 shrink-0">
+              <span className="text-[11px] font-medium text-[var(--accent-secondary)] inline-flex items-center gap-1 shrink-0">
                 <Globe className="w-3 h-3" />
                 <span className="hidden sm:inline">Shared View-Only</span>
                 <span className="sm:hidden">Shared</span>
@@ -79,7 +79,7 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
             >
               {copied ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-[#60A5FA]" />
+                  <Check className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
                   <span className="hidden sm:inline">Copied Link</span>
                 </>
               ) : (
@@ -93,7 +93,7 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
           <button
             type="button"
             onClick={onExitShare}
-            className="h-9 px-3.5 sm:px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="h-9 px-3.5 sm:px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span className="sm:hidden">Try AI</span>
@@ -106,12 +106,12 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
       <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-10">
         <div className="max-w-[820px] mx-auto">
           {loading ? (
-            <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-10 text-center space-y-3">
+            <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-10 text-center space-y-3">
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#1989CE] animate-pulse" />
               <p className="text-[14px] text-[#9CA3AF]">Loading shared conversation...</p>
             </div>
           ) : error || !snapshot ? (
-            <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-10 text-center space-y-5">
+            <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-10 text-center space-y-5">
               <div className="space-y-2">
                 <h2 className="text-[20px] font-normal text-white">
                   Shared conversation unavailable
@@ -124,14 +124,14 @@ export const SharedThreadView: React.FC<SharedThreadViewProps> = ({
               <button
                 type="button"
                 onClick={onExitShare}
-                className="h-10 px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[14px] font-medium transition-colors cursor-pointer"
+                className="h-10 px-6 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[14px] font-medium transition-colors cursor-pointer"
               >
                 Open New Chat
               </button>
             </div>
           ) : (
             <div className="space-y-8">
-              <div className="pb-6 border-b border-white/[0.06] space-y-2">
+              <div className="pb-6 border-b border-[var(--border-hairline)] space-y-2">
                 <p className="text-[12px] text-[#9CA3AF]">
                   Published {new Date(snapshot.createdAtMs).toLocaleDateString()} ·{' '}
                   {snapshot.messages.length} messages · Read-only snapshot

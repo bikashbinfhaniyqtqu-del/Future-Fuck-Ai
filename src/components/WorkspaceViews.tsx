@@ -95,19 +95,19 @@ export const ReasoningLabView: React.FC<{
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, delay: idx * 0.045, ease: [0.16, 1, 0.3, 1] }}
             whileHover={{ y: -2 }}
-            className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] hover:border-white/[0.16] transition-colors p-6 flex flex-col justify-between gap-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]"
+            className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] hover:border-white/[0.16] transition-colors p-6 flex flex-col justify-between gap-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]"
           >
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-[12px] text-[#9CA3AF]">
                 <span>{wf.category}</span>
                 <span aria-hidden="true">·</span>
-                <span className="text-[#60A5FA]">Deep Reasoning</span>
+                <span className="text-[var(--accent-secondary)]">Deep Reasoning</span>
               </div>
               <h2 className="text-[20px] leading-[1.35] font-normal text-white">{wf.title}</h2>
               <p className="text-[14px] leading-relaxed text-[#9CA3AF]">{wf.description}</p>
             </div>
 
-            <div className="pt-2 flex items-center justify-between border-t border-white/[0.06]">
+            <div className="pt-2 flex items-center justify-between border-t border-[var(--border-hairline)]">
               <span className="text-[12px] text-[#9CA3AF]">Deep Reasoner</span>
               <motion.button
                 type="button"
@@ -120,7 +120,7 @@ export const ReasoningLabView: React.FC<{
                     systemPrompt: wf.systemPrompt,
                   })
                 }
-                className="h-10 px-5 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                className="h-10 px-5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[13px] font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <span>Open in Deep Thinking</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -218,7 +218,7 @@ export const ModelsView: React.FC<{
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.22, delay: idx * 0.05, ease: [0.16, 1, 0.3, 1] }}
               whileHover={{ y: -2 }}
-              className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] hover:border-white/[0.16] transition-colors p-7 flex flex-col justify-between gap-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]"
+              className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] hover:border-white/[0.16] transition-colors p-7 flex flex-col justify-between gap-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]"
             >
               <div className="space-y-5">
                 <div className="flex items-start justify-between gap-4">
@@ -227,12 +227,12 @@ export const ModelsView: React.FC<{
                     <h2 className="text-[22px] font-normal text-white">{m.title}</h2>
                     <p className="text-[14px] text-[#E6E6E6]">{m.subtitle}</p>
                   </div>
-                  <div className="w-11 h-11 rounded-full bg-[#151515] border border-white/[0.08] flex items-center justify-center text-[#60A5FA] shrink-0">
+                  <div className="w-11 h-11 rounded-full bg-[var(--surface-high)] border border-[var(--border-strong)] flex items-center justify-center text-[var(--accent-secondary)] shrink-0">
                     <Icon className="w-5 h-5" />
                   </div>
                 </div>
 
-                <dl className="space-y-3 pt-4 border-t border-white/[0.06] text-[14px]">
+                <dl className="space-y-3 pt-4 border-t border-[var(--border-hairline)] text-[14px]">
                   <div className="flex justify-between gap-4">
                     <dt className="text-[#9CA3AF]">Routing Strategy</dt>
                     <dd className="text-white font-mono text-[13px] text-right">{m.thinking}</dd>
@@ -245,7 +245,7 @@ export const ModelsView: React.FC<{
                     <dt className="text-[#9CA3AF]">License &amp; Policy</dt>
                     <dd className="text-[#E6E6E6] text-right">{m.outputPolicy}</dd>
                   </div>
-                  <div className="pt-2 border-t border-white/[0.06]">
+                  <div className="pt-2 border-t border-[var(--border-hairline)]">
                     <dt className="text-[#9CA3AF] mb-1">Capabilities</dt>
                     <dd className="text-[#F2F2F2] leading-relaxed">{m.bestFor}</dd>
                   </div>
@@ -259,7 +259,7 @@ export const ModelsView: React.FC<{
                 onClick={() => onSelectModeAndChat(m.mode)}
                 className={`w-full h-11 rounded-full text-[14px] font-medium transition-colors cursor-pointer ${
                   isCurrent
-                    ? 'bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD]'
+                    ? 'bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD]'
                     : 'bg-white/85 hover:bg-white text-black'
                 }`}
               >
@@ -271,8 +271,8 @@ export const ModelsView: React.FC<{
       </div>
 
       {pool.length > 0 && (
-        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] overflow-hidden">
-          <div className="px-6 py-4 border-b border-white/[0.06] flex items-center justify-between">
+        <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] overflow-hidden">
+          <div className="px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
             <h2 className="text-[16px] font-medium text-white">Future Fuck Model Pool</h2>
             <span className="text-[12px] text-[#9CA3AF] tabular-nums">
               {pool.filter((p) => p.active).length} active models
@@ -299,7 +299,7 @@ export const ModelsView: React.FC<{
                         onClick={() => onSelectSpecificModel(item.id, item.tier)}
                         className={`ml-1 h-8 px-3.5 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
                           isPinned
-                            ? 'bg-[#1989CE] text-[#F4F9FD]'
+                            ? 'bg-[var(--accent-primary)] text-[#F4F9FD]'
                             : 'bg-white/[0.08] hover:bg-white/[0.15] text-white'
                         }`}
                       >
@@ -469,7 +469,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <button
           type="button"
           onClick={openCreateModal}
-          className="h-10 sm:h-11 px-5 sm:px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] sm:text-[14px] font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="h-10 sm:h-11 px-5 sm:px-6 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[13px] sm:text-[14px] font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>New Template</span>
@@ -478,7 +478,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Filter & Search Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-        <div className="flex items-center gap-1 p-1 rounded-full bg-[#0A0A0B] border border-white/[0.08] overflow-x-auto max-w-full">
+        <div className="flex items-center gap-1 p-1 rounded-full bg-[var(--surface-card)] border border-[var(--border-strong)] overflow-x-auto max-w-full">
           {(['All', 'Engineering', 'Research', 'Creative', 'General'] as const).map((cat) => (
             <button
               key={cat}
@@ -486,7 +486,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               onClick={() => setCategoryFilter(cat)}
               className={`h-8 px-3 sm:px-4 rounded-full text-[12px] sm:text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 categoryFilter === cat
-                  ? 'bg-[#151515] text-white'
+                  ? 'bg-[var(--surface-high)] text-white'
                   : 'text-[#9CA3AF] hover:text-white'
               }`}
             >
@@ -503,7 +503,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter templates..."
             aria-label="Filter prompt templates"
-            className="w-full h-10 pl-9 pr-4 rounded-full bg-[#0A0A0B] border border-white/[0.08] text-[13px] text-white placeholder:text-[#9CA3AF] outline-none focus:border-[#1989CE]"
+            className="w-full h-10 pl-9 pr-4 rounded-full bg-[var(--surface-card)] border border-[var(--border-strong)] text-[13px] text-white placeholder:text-[#9CA3AF] outline-none focus:border-[var(--accent-primary)]"
           />
         </div>
       </div>
@@ -518,14 +518,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.22, delay: Math.min(idx, 6) * 0.04, ease: [0.16, 1, 0.3, 1] }}
               whileHover={{ y: -2 }}
-              className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] hover:border-white/[0.16] transition-colors p-6 flex flex-col justify-between gap-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]"
+              className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] hover:border-white/[0.16] transition-colors p-6 flex flex-col justify-between gap-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]"
             >
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-[12px] text-[#9CA3AF]">
                     <span>{item.category}</span>
                     <span aria-hidden="true">·</span>
-                    <span className={item.recommendedMode === 'high' ? 'text-[#60A5FA]' : ''}>
+                    <span className={item.recommendedMode === 'high' ? 'text-[var(--accent-secondary)]' : ''}>
                       {item.recommendedMode === 'high' ? 'Deep Thinking' : 'Standard'}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -560,7 +560,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </p>
               </div>
 
-              <div className="pt-3 border-t border-white/[0.06] flex justify-end">
+              <div className="pt-3 border-t border-[var(--border-hairline)] flex justify-end">
                 <motion.button
                   type="button"
                   whileHover={{ scale: 1.03 }}
@@ -581,7 +581,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           ))}
         </div>
       ) : (
-        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-12 text-center">
+        <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-12 text-center">
           <p className="text-[15px] text-[#E6E6E6]">No templates match your search.</p>
         </div>
       )}
@@ -594,7 +594,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-[var(--bg-canvas)]/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
           >
             <motion.form
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -602,7 +602,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
               transition={{ type: 'spring', stiffness: 420, damping: 32 }}
               onSubmit={handleSave}
-              className="w-full max-w-lg rounded-[24px] bg-[#0A0A0B] border border-white/15 p-6 space-y-5 shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
+              className="w-full max-w-lg rounded-[24px] bg-[var(--surface-card)] border border-white/15 p-6 space-y-5 shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-[20px] font-normal text-white">
@@ -630,7 +630,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     maxLength={120}
                     required
                     placeholder="e.g. Security Architecture Review"
-                    className="w-full h-11 px-4 rounded-[16px] bg-black border border-white/10 text-[14px] text-white outline-none focus:border-[#1989CE]"
+                    className="w-full h-11 px-4 rounded-[16px] bg-[var(--bg-canvas)] border border-white/10 text-[14px] text-white outline-none focus:border-[var(--accent-primary)]"
                   />
                 </div>
 
@@ -640,7 +640,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <select
                       value={category}
                       onChange={(e) => setCategory(e.target.value as PromptCategory)}
-                      className="w-full h-11 px-3 rounded-[16px] bg-black border border-white/10 text-[14px] text-white outline-none focus:border-[#1989CE]"
+                      className="w-full h-11 px-3 rounded-[16px] bg-[var(--bg-canvas)] border border-white/10 text-[14px] text-white outline-none focus:border-[var(--accent-primary)]"
                     >
                       <option value="Engineering">Engineering</option>
                       <option value="Research">Research</option>
@@ -654,7 +654,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <select
                       value={recommendedMode}
                       onChange={(e) => setRecommendedMode(e.target.value as ThinkingMode)}
-                      className="w-full h-11 px-3 rounded-[16px] bg-black border border-white/10 text-[14px] text-white outline-none focus:border-[#1989CE]"
+                      className="w-full h-11 px-3 rounded-[16px] bg-[var(--bg-canvas)] border border-white/10 text-[14px] text-white outline-none focus:border-[var(--accent-primary)]"
                     >
                       <option value="high">Deep Thinking (Reasoning)</option>
                       <option value="standard">Auto Free (Uncensored)</option>
@@ -671,7 +671,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     rows={5}
                     required
                     placeholder="Write your reusable prompt instruction..."
-                    className="w-full p-4 rounded-[16px] bg-black border border-white/10 text-[14px] text-white outline-none focus:border-[#1989CE] resize-none"
+                    className="w-full p-4 rounded-[16px] bg-[var(--bg-canvas)] border border-white/10 text-[14px] text-white outline-none focus:border-[var(--accent-primary)] resize-none"
                   />
                 </div>
               </div>
@@ -687,7 +687,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="h-10 px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[14px] font-medium transition-colors disabled:opacity-50 cursor-pointer"
+                  className="h-10 px-6 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[14px] font-medium transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   {saving ? 'Saving...' : 'Save Template'}
                 </button>

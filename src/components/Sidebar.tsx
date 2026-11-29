@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Search, Pin, Trash2, Pencil, Check, X, ShieldCheck } from 'lucide-react';
-import { ChatThread, WorkspaceTab } from '../types/ai';
+import { Plus, Search, Pin, Trash2, Pencil, Check, X, ShieldCheck, Moon, Sparkles } from 'lucide-react';
+import { AppTheme, ChatThread, WorkspaceTab } from '../types/ai';
 
 interface SidebarProps {
   open: boolean;
@@ -17,6 +17,8 @@ interface SidebarProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
   isAdmin?: boolean;
+  theme: AppTheme;
+  onChangeTheme: (theme: AppTheme) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -33,6 +35,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
   isAdmin = false,
+  theme,
+  onChangeTheme,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | 'high' | 'standard'>('all');
@@ -78,8 +82,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         transition={{ duration: 0.16 }}
         className={`group relative rounded-[16px] transition-colors duration-150 ${
           selected
-            ? 'bg-[#151515] text-white border border-white/[0.08]'
-            : 'text-[#E6E6E6] hover:bg-white/[0.04] border border-transparent'
+            ? 'bg-[var(--surface-high)] text-white border border-[var(--border-strong)]'
+            : 'text-[var(--text-muted)] hover:bg-white/[0.04] border border-transparent'
         }`}
       >
         {isEditing ? (
@@ -187,10 +191,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: -272, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-            className="fixed lg:static inset-y-0 left-0 w-[272px] max-w-[85vw] shrink-0 bg-[#060606] border-r border-white/[0.06] flex flex-col z-40 overscroll-contain"
+            className="fixed lg:static inset-y-0 left-0 w-[272px] max-w-[85vw] shrink-0 bg-[var(--surface-low)] border-r border-[var(--border-hairline)] flex flex-col z-40 overscroll-contain transition-colors duration-200"
           >
             {/* Mobile nav shortcuts */}
-            <div className="flex md:hidden flex-wrap items-center gap-1 p-3 border-b border-white/[0.06]">
+            <div className="flex md:hidden flex-wrap items-center gap-1 p-3 border-b border-[var(--border-hairline)]">
               {(
                 (isAdmin
                   ? ['chat', 'reasoning', 'models', 'library', 'premium', 'admin']
@@ -205,8 +209,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }}
                   className={`px-2.5 py-1.5 rounded-full text-[12px] font-medium capitalize transition-colors whitespace-nowrap cursor-pointer ${
                     activeTab === tab
-                      ? 'bg-[#151515] text-white'
-                      : 'text-[#9CA3AF] hover:text-white'
+                      ? 'bg-[var(--surface-high)] text-white'
+                      : 'text-[var(--text-subtle)] hover:text-white'
                   }`}
                 >
                   {tab}
@@ -224,7 +228,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onNewChat();
                   onCloseMobile();
                 }}
-                className="w-full h-11 px-5 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[14px] font-medium flex items-center justify-center gap-2 transition-colors duration-200 shadow-[0_0_20px_rgba(25,137,206,0.28)] cursor-pointer"
+                className="w-full h-11 px-5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[14px] font-medium flex items-center justify-center gap-2 transition-colors duration-200 shadow-[0_0_20px_var(--accent-glow)] cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>New Chat</span>
@@ -232,19 +236,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               {/* Search input */}
               <div className="relative">
-                <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[var(--text-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search threads..."
                   aria-label="Search conversation threads"
-                  className="w-full h-10 pl-9 pr-3 rounded-full bg-[#0A0A0B] border border-white/[0.08] text-[13px] text-white placeholder:text-[#9CA3AF] outline-none focus:border-[#1989CE] transition-colors"
+                  className="w-full h-10 pl-9 pr-3 rounded-full bg-[var(--surface-card)] border border-[var(--border-strong)] text-[13px] text-white placeholder:text-[var(--text-subtle)] outline-none focus:border-[var(--accent-primary)] transition-colors"
                 />
               </div>
 
               {/* Interactive mode filter segmented control with gliding spring pill */}
-              <div className="relative flex items-center gap-1 p-1 rounded-full bg-[#0A0A0B] border border-white/[0.06]">
+              <div className="relative flex items-center gap-1 p-1 rounded-full bg-[var(--surface-card)] border border-[var(--border-hairline)]">
                 {(['all', 'high', 'standard'] as const).map((mode) => {
                   const active = modeFilter === mode;
                   return (
@@ -253,14 +257,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       type="button"
                       onClick={() => setModeFilter(mode)}
                       className={`relative z-10 flex-1 h-8 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                        active ? 'text-white' : 'text-[#9CA3AF] hover:text-[#E6E6E6]'
+                        active ? 'text-white' : 'text-[var(--text-subtle)] hover:text-[var(--text-muted)]'
                       }`}
                     >
                       {active && (
                         <motion.span
                           layoutId="sidebar-filter-pill"
                           transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                          className="absolute inset-0 rounded-full bg-[#151515] -z-10"
+                          className="absolute inset-0 rounded-full bg-[var(--surface-high)] -z-10"
                         />
                       )}
                       {mode === 'all' ? 'All' : mode === 'high' ? 'Deep' : 'Standard'}
@@ -299,22 +303,55 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
 
-            {/* Bottom subtle Auto-IP session footer + discreet Owner Admin access */}
-            <div className="px-4 py-3 border-t border-white/[0.06] bg-[#060606] flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#6B7280] truncate">
-                Auto-IP · Local History
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenOwnerAdmin();
-                  onCloseMobile();
-                }}
-                className="text-[11px] text-[#6B7280] hover:text-[#60A5FA] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+            {/* Segmented Theme Switcher + Auto-IP Footer */}
+            <div className="px-3 pt-2.5 pb-3 border-t border-[var(--border-hairline)] bg-[var(--surface-low)] space-y-2.5">
+              <div
+                role="group"
+                aria-label="Color theme"
+                className="flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-card)] border border-[var(--border-hairline)]"
               >
-                <ShieldCheck className="w-3 h-3" />
-                <span>{isAdmin ? 'Admin' : 'Owner'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme('deep-dark')}
+                  className={`flex-1 h-8 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    theme === 'deep-dark'
+                      ? 'bg-[var(--surface-high)] text-white border border-[var(--border-strong)]'
+                      : 'text-[var(--text-subtle)] hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Moon className="w-3 h-3 shrink-0" />
+                  <span>Deep Dark</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeTheme('midnight-indigo')}
+                  className={`flex-1 h-8 px-2 rounded-lg text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    theme === 'midnight-indigo'
+                      ? 'bg-[var(--accent-primary)] text-white shadow-[0_0_14px_var(--accent-glow)]'
+                      : 'text-[var(--text-subtle)] hover:text-white border border-transparent'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span>Midnight Indigo</span>
+                </button>
+              </div>
+
+              <div className="px-1 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--text-subtle)] truncate">
+                  Auto-IP · Local History
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenOwnerAdmin();
+                    onCloseMobile();
+                  }}
+                  className="text-[11px] text-[var(--text-subtle)] hover:text-[var(--accent-secondary)] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>{isAdmin ? 'Admin' : 'Owner'}</span>
+                </button>
+              </div>
             </div>
           </motion.aside>
         </React.Fragment>

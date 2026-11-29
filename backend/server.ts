@@ -27,10 +27,12 @@ import {
 import {
   checkActiveSubscription,
   getAdminPaymentsSnapshot,
+  getStoredPaymentSettings,
   getVisitorPaymentSnapshot,
   issuePaymentApproval,
   recordPaymentRejection,
   submitAutoIpPaymentRequest,
+  updateStoredPaymentSettings,
 } from './server/paymentStore.ts';
 import {
   handleTelegramWebhookRequest,
@@ -101,6 +103,31 @@ async function startServer() {
       visitorId: callerKey,
       isAdmin: authUser ? isAuthorizedAdminEmail(authUser.email) : false,
     });
+  });
+
+  app.get('/api/payment-settings', generalApiLimiter, (_req: Request, res: Response) => {
+    res.json({ settings: getStoredPaymentSettings(), serverNowMs: Date.now() });
+  });
+
+  app.post('/api/admin/payment-settings', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const updated = updateStoredPaymentSettings(authUser.email || 'admin', {
+      upiId: typeof b.upiId === 'string' ? b.upiId : undefined,
+      merchantName: typeof b.merchantName === 'string' ? b.merchantName : undefined,
+      qrImageData: typeof b.qrImageData === 'string' ? b.qrImageData : undefined,
+      instructions: typeof b.instructions === 'string' ? b.instructions : undefined,
+      paymentsEnabled: typeof b.paymentsEnabled === 'boolean' ? b.paymentsEnabled : undefined,
+    });
+    res.json({ ok: true, settings: updated });
   });
 
   app.get('/api/payments/my-status', generalApiLimiter, async (req: Request, res: Response) => {

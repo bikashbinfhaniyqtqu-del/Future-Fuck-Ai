@@ -2,8 +2,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  :root {
+  :root,
+  :root[data-theme='deep-dark'] {
     --bg-canvas: #000000;
+    --bg-header: rgba(0, 0, 0, 0.94);
     --surface-low: #060606;
     --surface-card: #0a0a0b;
     --surface-high: #151515;
@@ -14,13 +16,46 @@
     --accent-primary: #1989ce;
     --accent-hover: #1da1f2;
     --accent-secondary: #60a5fa;
+    --accent-soft: rgba(25, 137, 206, 0.14);
+    --accent-border: rgba(25, 137, 206, 0.32);
+    --accent-glow: rgba(25, 137, 206, 0.3);
+    --aurora-1: rgba(25, 137, 206, 0.22);
+    --aurora-2: rgba(96, 165, 250, 0.12);
+    --grid-line: rgba(255, 255, 255, 0.045);
     --border-hairline: rgba(255, 255, 255, 0.06);
     --border-strong: rgba(255, 255, 255, 0.1);
+    --scrollbar-thumb: rgba(255, 255, 255, 0.12);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.24);
+  }
+
+  :root[data-theme='midnight-indigo'] {
+    --bg-canvas: #060919;
+    --bg-header: rgba(8, 12, 33, 0.94);
+    --surface-low: #0a0f2c;
+    --surface-card: #10163b;
+    --surface-high: #192152;
+    --text-primary: #ffffff;
+    --text-secondary: #eef2ff;
+    --text-muted: #dce3fb;
+    --text-subtle: #a3aed0;
+    --accent-primary: #6366f1;
+    --accent-hover: #818cf8;
+    --accent-secondary: #a5b4fc;
+    --accent-soft: rgba(99, 102, 241, 0.16);
+    --accent-border: rgba(129, 140, 248, 0.38);
+    --accent-glow: rgba(99, 102, 241, 0.36);
+    --aurora-1: rgba(99, 102, 241, 0.28);
+    --aurora-2: rgba(165, 180, 252, 0.14);
+    --grid-line: rgba(165, 180, 252, 0.065);
+    --border-hairline: rgba(165, 180, 252, 0.11);
+    --border-strong: rgba(165, 180, 252, 0.2);
+    --scrollbar-thumb: rgba(165, 180, 252, 0.22);
+    --scrollbar-thumb-hover: rgba(165, 180, 252, 0.38);
   }
 
   html {
-    background-color: #000000;
-    color: #ffffff;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Instrument Sans", sans-serif;
     color-scheme: dark;
     overflow-x: hidden;
@@ -29,13 +64,14 @@
 
   body {
     margin: 0;
-    background-color: #000000;
-    color: #ffffff;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     letter-spacing: 0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
     overscroll-behavior: none;
+    transition: background-color 220ms ease;
   }
 
   code,
@@ -56,12 +92,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--scrollbar-thumb-hover);
 }
 
 /* Markdown prose formatting for dark mode */
@@ -137,7 +173,7 @@
 }
 
 .ai-prose a {
-  color: #60a5fa;
+  color: var(--accent-secondary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -293,13 +329,25 @@
 
 .hero-grid-surface {
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-size: 48px 48px;
   mask-image: radial-gradient(ellipse 68% 60% at 50% 24%, rgba(0, 0, 0, 0.9) 0%, transparent 100%);
   -webkit-mask-image: radial-gradient(ellipse 68% 60% at 50% 24%, rgba(0, 0, 0, 0.9) 0%, transparent 100%);
   animation: grid-drift 22s ease-in-out infinite;
   will-change: transform;
+}
+
+.aurora-layer-1 {
+  background: radial-gradient(ellipse 55% 50% at 50% 15%, var(--aurora-1), var(--aurora-2) 50%, transparent 100%);
+}
+
+.aurora-layer-2 {
+  background: radial-gradient(ellipse 45% 45% at 58% 25%, var(--aurora-2), transparent 65%);
+}
+
+.composer-glow {
+  background: radial-gradient(ellipse at 50% 0%, var(--accent-glow), var(--aurora-2) 60%, transparent 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {

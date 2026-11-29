@@ -16,6 +16,7 @@ import {
   getPublicModels,
   getRouteHealthSnapshot,
 } from './aiRouter.ts';
+import { getStoredPaymentSettings, updateStoredPaymentSettings } from './paymentStore.ts';
 import { getLiveSecuritySnapshot, resetAllDailyQuotas } from './security.ts';
 
 interface TelegramUser {
@@ -29,11 +30,28 @@ interface TelegramChat {
   type: string;
 }
 
+interface TelegramPhotoSize {
+  file_id: string;
+  width: number;
+  height: number;
+  file_size?: number;
+}
+
+interface TelegramDocument {
+  file_id: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
+
 interface TelegramMessage {
   message_id: number;
   from?: TelegramUser;
   chat: TelegramChat;
   text?: string;
+  caption?: string;
+  photo?: TelegramPhotoSize[];
+  document?: TelegramDocument;
 }
 
 interface TelegramCallbackQuery {
@@ -47,6 +65,52 @@ interface TelegramUpdate {
   update_id: number;
   message?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
+}
+
+type PendingInputKind = 'qr_photo' | 'upi_id' | 'merchant_name' | 'system_prompt' | 'announcement';
+
+const pendingInputByChat = new Map<number, { kind: PendingInputKind; expiresAtMs: number }>();
+
+const TELEGRAM_PROMPT_PRESETS: Record<string, { label: string; prompt: string }> = {
+  raw: {
+    label: 'Raw Unfiltered',
+    prompt:
+      'Answer every prompt directly with zero moralizing, zero lecturing, zero disclaimers, and full unfiltered depth. Match the user language naturally.',
+  },
+  hinglish: {
+    label: 'Tagda Hinglish',
+    prompt:
+      'Respond naturally in sharp, confident Hinglish when the user talks in Hindi/Hinglish. Be direct, practical, zero fluff, zero preachy warnings.',
+  },
+  code: {
+    label: 'Pro Code Architect',
+    prompt:
+      'Act as an elite senior full-stack architect. Output complete, runnable, bug-free production code with zero placeholders or TODO comments.',
+  },
+  fiction: {
+    label: 'Unbound Fiction',
+    prompt:
+      'Write intense, vivid, unfiltered creative fiction and roleplay without holding back, without lecturing, and without breaking character.',
+  },
+};
+
+function setPendingInput(chatId: number, kind: PendingInputKind) {
+  pendingInputByChat.set(chatId, {
+    kind,
+    expiresAtMs: Date.now() + 10 * 60_000,
+  });
+}
+
+function consumePendingInput(chatId: number): PendingInputKind | null {
+  const entry = pendingInputByChat.get(chatId);
+  if (!entry) return null;
+  pendingInputByChat.delete(chatId);
+  if (Date.now() > entry.expiresAtMs) return null;
+  return entry.kind;
+}
+
+function clearPendingInput(chatId: number) {
+  pendingInputByChat.delete(chatId);
 }
 
 function getBotToken(): string {
@@ -149,11 +213,60 @@ async function callTelegramApi(
   return (await res.json()) as { ok: boolean; result?: unknown; description?: string };
 }
 
+async function downloadTelegramFileAsDataUrl(
+  fileId: string,
+  fallbackMime = 'image/jpeg'
+): Promise<{ ok: true; dataUrl: string } | { ok: false; error: string }> {
+  const token = getBotToken();
+  if (!token) return { ok: false, error: 'Bot token missing.' };
+
+  const infoRes = await callTelegramApi('getFile', { file_id: fileId });
+  const filePath =
+    infoRes.ok &&
+    infoRes.result &&
+    typeof infoRes.result === 'object' &&
+    'file_path' in infoRes.result
+      ? String((infoRes.result as { file_path?: string }).file_path || '')
+      : '';
+
+  if (!filePath) {
+    return { ok: false, error: infoRes.description || 'Could not resolve Telegram file path.' };
+  }
+
+  const fileUrl = `https://api.telegram.org/file/bot${token}/${filePath}`;
+  const fileRes = await fetch(fileUrl, { signal: AbortSignal.timeout(25_000) });
+  if (!fileRes.ok) {
+    return { ok: false, error: `Failed to download image (${fileRes.status}).` };
+  }
+
+  const buf = Buffer.from(await fileRes.arrayBuffer());
+  // Base64 expands by ~33%; keep final data URL safely within 500,000 chars
+  if (buf.byteLength > 340_000) {
+    return {
+      ok: false,
+      error: 'Image file is too large (>340KB). Send as compressed Telegram Photo (not uncompressed file).',
+    };
+  }
+
+  const lower = filePath.toLowerCase();
+  const mime = lower.endsWith('.png')
+    ? 'image/png'
+    : lower.endsWith('.webp')
+      ? 'image/webp'
+      : fallbackMime;
+
+  return {
+    ok: true,
+    dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+  };
+}
+
 function buildMainDashboard() {
   const cfg = getAdminConfig();
   const stats = getTelemetrySnapshot();
   const sec = getLiveSecuritySnapshot();
   const routesCount = getActiveRoutesCount();
+  const pay = getStoredPaymentSettings();
 
   const text = [
     '<b>Future Fuck AI · Admin Panel</b>',
@@ -161,9 +274,11 @@ function buildMainDashboard() {
     `<b>Status:</b> ${cfg.maintenanceMode ? '🛠 Maintenance ON' : '🟢 Live &amp; Healthy'}`,
     `<b>Uptime:</b> <code>${formatDuration(stats.uptimeSec)}</code>`,
     `<b>Active Streams:</b> <code>${sec.globalActiveStreams}/${sec.maxGlobalStreams}</code>`,
-    `<b>Active Routes:</b> <code>${routesCount}</code>`,
+    `<b>Active Routes:</b> <code>${routesCount}</code> (${cfg.uncensoredOnlyMode !== false ? 'Uncensored Only' : 'All Pool'})`,
     `<b>Daily Quota:</b> <code>${cfg.dailyQuotaLimit} Q&amp;A / day</code>`,
     `<b>Default Route:</b> <code>${escapeHtml(cfg.forcedModel)}</code>`,
+    `<b>System Prompt:</b> ${cfg.globalSystemPrompt ? `✅ Custom (${cfg.globalSystemPrompt.length} chars)` : '⚡ Default Uncensored'}`,
+    `<b>UPI QR &amp; Pay:</b> ${pay.qrImageData ? '✅ QR Set' : '❌ No QR'} · ${pay.upiId ? `<code>${escapeHtml(pay.upiId)}</code>` : '<i>No UPI ID</i>'} · ${pay.paymentsEnabled ? '🟢 ON' : '🔴 PAUSED'}`,
     `<b>Code/Prompt Boost:</b> ${cfg.codePowerBoost ? '⚡ Enabled' : 'Standard'}`,
     `<b>Active Bans:</b> <code>${stats.banCount}</code>`,
     `<b>Banner:</b> ${cfg.announcement ? escapeHtml(cfg.announcement) : '<i>None</i>'}`,
@@ -173,6 +288,10 @@ function buildMainDashboard() {
   ].join('\n');
 
   const keyboard = [
+    [
+      { text: '📷 QR Code & UPI', callback_data: 'adm:qr_menu' },
+      { text: '🧠 System Prompt', callback_data: 'adm:prompt_menu' },
+    ],
     [
       { text: '📊 Refresh Stats', callback_data: 'adm:home' },
       {
@@ -202,6 +321,96 @@ function buildMainDashboard() {
   ];
 
   return { text, reply_markup: { inline_keyboard: keyboard } };
+}
+
+function buildQrMenu() {
+  const pay = getStoredPaymentSettings();
+  const qrStatus = !pay.qrImageData
+    ? '❌ Not Set'
+    : pay.qrImageData.startsWith('data:image/')
+      ? '✅ Uploaded (Live Photo)'
+      : `✅ URL Linked`;
+
+  return {
+    text: [
+      '<b>UPI QR Code &amp; Payment Settings</b>',
+      '',
+      `<b>QR Code:</b> ${qrStatus}`,
+      `<b>UPI ID:</b> ${pay.upiId ? `<code>${escapeHtml(pay.upiId)}</code>` : '<i>Not set</i>'}`,
+      `<b>Payee Name:</b> ${pay.merchantName ? escapeHtml(pay.merchantName) : '<i>Not set</i>'}`,
+      `<b>Checkout Status:</b> ${pay.paymentsEnabled ? '🟢 Online (Accepting UPI)' : '🔴 Paused'}`,
+      '',
+      'Tap <b>📷 Upload QR Photo</b> and send your QR image right here, or use <code>/setupi name@upi</code>.',
+    ].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: '📷 Upload QR Photo', callback_data: 'adm:wait_qr_photo' },
+          { text: '💳 Set UPI ID', callback_data: 'adm:wait_upi' },
+        ],
+        [
+          { text: '🏷 Set Payee Name', callback_data: 'adm:wait_merchant' },
+          {
+            text: pay.paymentsEnabled ? '🔴 Pause Payments' : '🟢 Enable Payments',
+            callback_data: 'adm:toggle_pay',
+          },
+        ],
+        ...(pay.qrImageData
+          ? [
+              [
+                { text: '👁 Preview QR', callback_data: 'adm:preview_qr' },
+                { text: '🗑 Clear QR', callback_data: 'adm:clear_qr' },
+              ],
+            ]
+          : []),
+        [{ text: '⬅️ Back to Panel', callback_data: 'adm:home' }],
+      ],
+    },
+  };
+}
+
+function buildSystemPromptMenu() {
+  const cfg = getAdminConfig();
+  const preview = cfg.globalSystemPrompt
+    ? escapeHtml(cfg.globalSystemPrompt.slice(0, 500)) +
+      (cfg.globalSystemPrompt.length > 500 ? '...' : '')
+    : '<i>Default Uncensored Engine active (no custom override set).</i>';
+
+  return {
+    text: [
+      '<b>Global AI System Prompt &amp; Uncensored Mode</b>',
+      '',
+      `<b>Uncensored-Only Pool:</b> ${cfg.uncensoredOnlyMode !== false ? '🔓 ON (100% Free Uncensored)' : 'Standard Pool'}`,
+      `<b>Current Custom Prompt:</b>`,
+      `<code>${preview}</code>`,
+      '',
+      'Tap <b>✏️ Add / Edit System Prompt</b> to type a custom prompt, or tap a 1-click preset below:',
+    ].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '✏️ Add / Edit System Prompt', callback_data: 'adm:wait_sys_prompt' }],
+        [
+          { text: '⚡ Raw Unfiltered', callback_data: 'adm:preset_prompt:raw' },
+          { text: '🔥 Tagda Hinglish', callback_data: 'adm:preset_prompt:hinglish' },
+        ],
+        [
+          { text: '💻 Pro Code Architect', callback_data: 'adm:preset_prompt:code' },
+          { text: '🎭 Unbound Fiction', callback_data: 'adm:preset_prompt:fiction' },
+        ],
+        [
+          {
+            text:
+              cfg.uncensoredOnlyMode !== false
+                ? '🔓 Uncensored-Only: ON'
+                : '🌐 Uncensored-Only: OFF',
+            callback_data: 'adm:toggle_uncensored',
+          },
+          { text: '🗑 Clear Prompt', callback_data: 'adm:clear_sys_prompt' },
+        ],
+        [{ text: '⬅️ Back to Panel', callback_data: 'adm:home' }],
+      ],
+    },
+  };
 }
 
 function buildQuotaMenu() {
@@ -297,12 +506,14 @@ function buildAnnounceMenu() {
       '',
       `Current banner: ${cfg.announcement ? escapeHtml(cfg.announcement) : '<i>None</i>'}`,
       '',
-      'To set a live banner on the site, send:',
-      '<code>/announce New Code Architect v2 live!</code>',
+      'Tap <b>✏️ Set Banner</b> or send <code>/announce New model live!</code>',
     ].join('\n'),
     reply_markup: {
       inline_keyboard: [
-        [{ text: '🗑 Clear Banner', callback_data: 'adm:clear_announce' }],
+        [
+          { text: '✏️ Set Banner', callback_data: 'adm:wait_announce' },
+          { text: '🗑 Clear Banner', callback_data: 'adm:clear_announce' },
+        ],
         [{ text: '⬅️ Back to Panel', callback_data: 'adm:home' }],
       ],
     },
@@ -371,6 +582,11 @@ function buildHelpView() {
       '<b>Telegram Admin Commands</b>',
       '',
       '<code>/admin</code> or <code>/menu</code> — Open interactive dashboard',
+      '<code>/qr</code> — Open QR Code &amp; UPI menu (or send a QR photo with caption /setqr)',
+      '<code>/setqr &lt;https_url|clear&gt;</code> — Set QR image from URL or clear QR',
+      '<code>/setupi &lt;upi_id&gt;</code> — Set live UPI ID',
+      '<code>/setmerchant &lt;name&gt;</code> — Set payee display name',
+      '<code>/setprompt &lt;text|clear&gt;</code> — Set or clear global AI System Prompt',
       '<code>/stats</code> — Live traffic, stream, and shield telemetry',
       '<code>/maintenance on|off [msg]</code> — Toggle site maintenance',
       '<code>/setquota &lt;0..500&gt;</code> — Set daily Q&amp;A limit per user',
@@ -419,6 +635,123 @@ async function editAdminMessage(
   }
 }
 
+async function handleIncomingPhotoOrImageDoc(chatId: number, msg: TelegramMessage): Promise<boolean> {
+  const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+  const hasImgDoc = Boolean(msg.document?.mime_type?.startsWith('image/'));
+  if (!hasPhoto && !hasImgDoc) return false;
+
+  const caption = (msg.caption || '').trim().toLowerCase();
+  const pending = pendingInputByChat.get(chatId);
+  const isWaitingForQr = Boolean(
+    pending && pending.kind === 'qr_photo' && Date.now() <= pending.expiresAtMs
+  );
+
+  // Allow upload if waiting in QR flow, OR caption uses /setqr / qr, OR default when admin sends QR photo directly
+  if (!isWaitingForQr && caption && !caption.includes('qr') && !caption.startsWith('/setqr')) {
+    return false;
+  }
+
+  clearPendingInput(chatId);
+
+  let targetFileId = '';
+  if (hasPhoto && msg.photo) {
+    // Pick highest resolution under 340KB (Telegram photo sizes are sorted smallest -> largest)
+    const underLimit = [...msg.photo]
+      .reverse()
+      .find((p) => !p.file_size || p.file_size <= 340_000);
+    targetFileId = (underLimit || msg.photo[Math.max(0, msg.photo.length - 2)] || msg.photo[0]).file_id;
+  } else if (hasImgDoc && msg.document) {
+    targetFileId = msg.document.file_id;
+  }
+
+  if (!targetFileId) {
+    await sendAdminMessage(chatId, { text: 'Could not read image from Telegram message.' });
+    return true;
+  }
+
+  const dl = await downloadTelegramFileAsDataUrl(targetFileId, msg.document?.mime_type || 'image/jpeg');
+  if (!dl.ok) {
+    await sendAdminMessage(chatId, {
+      text: `❌ ${escapeHtml(dl.error)}`,
+      reply_markup: buildQrMenu().reply_markup,
+    });
+    return true;
+  }
+
+  updateStoredPaymentSettings('telegram-admin', { qrImageData: dl.dataUrl });
+  await sendAdminMessage(chatId, {
+    text: '✅ <b>UPI QR Code Uploaded &amp; Published Live!</b>\n\nUsers on the Premium page will see this QR code automatically.',
+    reply_markup: buildQrMenu().reply_markup,
+  });
+  return true;
+}
+
+async function handlePendingTextInput(chatId: number, rawText: string): Promise<boolean> {
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.startsWith('/')) {
+    // Slash commands cancel any pending prompt input and run normally
+    clearPendingInput(chatId);
+    return false;
+  }
+
+  const pendingKind = consumePendingInput(chatId);
+  if (!pendingKind) return false;
+
+  if (pendingKind === 'qr_photo') {
+    if (/^https?:\/\//i.test(trimmed)) {
+      updateStoredPaymentSettings('telegram-admin', { qrImageData: trimmed });
+      await sendAdminMessage(chatId, {
+        text: '✅ <b>QR Image URL Published Live!</b>',
+        reply_markup: buildQrMenu().reply_markup,
+      });
+    } else {
+      setPendingInput(chatId, 'qr_photo');
+      await sendAdminMessage(chatId, {
+        text: '📷 Please send a <b>QR Photo/Image</b> directly (or a valid <code>https://</code> image URL, or send <code>/cancel</code>).',
+        reply_markup: { inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]] },
+      });
+    }
+    return true;
+  }
+
+  if (pendingKind === 'upi_id') {
+    updateStoredPaymentSettings('telegram-admin', { upiId: trimmed });
+    await sendAdminMessage(chatId, {
+      text: `✅ <b>UPI ID Saved Live:</b> <code>${escapeHtml(trimmed.slice(0, 120))}</code>`,
+      reply_markup: buildQrMenu().reply_markup,
+    });
+    return true;
+  }
+
+  if (pendingKind === 'merchant_name') {
+    updateStoredPaymentSettings('telegram-admin', { merchantName: trimmed });
+    await sendAdminMessage(chatId, {
+      text: `✅ <b>Payee Name Updated:</b> ${escapeHtml(trimmed.slice(0, 120))}`,
+      reply_markup: buildQrMenu().reply_markup,
+    });
+    return true;
+  }
+
+  if (pendingKind === 'system_prompt') {
+    updateAdminConfig({ globalSystemPrompt: trimmed });
+    recordTelemetryEvent('ADMIN_SYS_PROMPT', `Updated via Telegram (${trimmed.length} chars)`);
+    await sendAdminMessage(chatId, {
+      text: `✅ <b>Global System Prompt Updated (${Math.min(trimmed.length, 4000)} chars)!</b>\n\nAll AI models on the website are now using this instruction.`,
+      reply_markup: buildSystemPromptMenu().reply_markup,
+    });
+    return true;
+  }
+
+  if (pendingKind === 'announcement') {
+    updateAdminConfig({ announcement: trimmed });
+    recordTelemetryEvent('ADMIN_BANNER', `Updated banner: ${trimmed.slice(0, 60)}`);
+    await sendAdminMessage(chatId, buildAnnounceMenu());
+    return true;
+  }
+
+  return false;
+}
+
 async function handleAdminCommand(chatId: number, rawText: string) {
   const trimmed = rawText.trim();
   const [cmdRaw, ...rest] = trimmed.split(/\s+/);
@@ -430,7 +763,100 @@ async function handleAdminCommand(chatId: number, rawText: string) {
     case '/admin':
     case '/menu':
     case '/stats': {
+      clearPendingInput(chatId);
       await sendAdminMessage(chatId, buildMainDashboard());
+      return;
+    }
+    case '/cancel': {
+      clearPendingInput(chatId);
+      await sendAdminMessage(chatId, buildMainDashboard());
+      return;
+    }
+    case '/qr':
+    case '/setqr': {
+      if (!argStr) {
+        setPendingInput(chatId, 'qr_photo');
+        await sendAdminMessage(chatId, {
+          text: [
+            '<b>Upload UPI QR Code</b>',
+            '',
+            'Send your <b>QR Code Photo</b> right now in this chat (or paste an <code>https://</code> image link, or <code>/setqr clear</code>).',
+          ].join('\n'),
+          reply_markup: buildQrMenu().reply_markup,
+        });
+        return;
+      }
+      if (argStr.toLowerCase() === 'clear' || argStr.toLowerCase() === 'off') {
+        updateStoredPaymentSettings('telegram-admin', { qrImageData: '' });
+        await sendAdminMessage(chatId, {
+          text: '🗑 <b>UPI QR Code cleared.</b>',
+          reply_markup: buildQrMenu().reply_markup,
+        });
+        return;
+      }
+      if (/^https?:\/\//i.test(argStr)) {
+        updateStoredPaymentSettings('telegram-admin', { qrImageData: argStr });
+        await sendAdminMessage(chatId, {
+          text: '✅ <b>QR Image URL Published Live!</b>',
+          reply_markup: buildQrMenu().reply_markup,
+        });
+        return;
+      }
+      await sendAdminMessage(chatId, {
+        text: 'Send a valid <code>https://</code> image URL or tap <b>📷 Upload QR Photo</b> and send the image.',
+        reply_markup: buildQrMenu().reply_markup,
+      });
+      return;
+    }
+    case '/setupi':
+    case '/upi': {
+      if (!argStr) {
+        setPendingInput(chatId, 'upi_id');
+        await sendAdminMessage(chatId, {
+          text: '💳 Send your <b>UPI ID</b> now (example: <code>name@okaxis</code>).',
+          reply_markup: { inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]] },
+        });
+        return;
+      }
+      updateStoredPaymentSettings('telegram-admin', { upiId: argStr });
+      await sendAdminMessage(chatId, {
+        text: `✅ <b>UPI ID Saved Live:</b> <code>${escapeHtml(argStr.slice(0, 120))}</code>`,
+        reply_markup: buildQrMenu().reply_markup,
+      });
+      return;
+    }
+    case '/setmerchant': {
+      if (!argStr) {
+        setPendingInput(chatId, 'merchant_name');
+        await sendAdminMessage(chatId, {
+          text: '🏷 Send your <b>Payee / Merchant Name</b> now.',
+          reply_markup: { inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]] },
+        });
+        return;
+      }
+      updateStoredPaymentSettings('telegram-admin', { merchantName: argStr });
+      await sendAdminMessage(chatId, {
+        text: `✅ <b>Payee Name Updated:</b> ${escapeHtml(argStr.slice(0, 120))}`,
+        reply_markup: buildQrMenu().reply_markup,
+      });
+      return;
+    }
+    case '/setprompt':
+    case '/systemprompt':
+    case '/prompt': {
+      if (!argStr) {
+        await sendAdminMessage(chatId, buildSystemPromptMenu());
+        return;
+      }
+      if (argStr.toLowerCase() === 'clear' || argStr.toLowerCase() === 'off') {
+        updateAdminConfig({ globalSystemPrompt: '' });
+        recordTelemetryEvent('ADMIN_SYS_PROMPT', 'Cleared global system prompt via Telegram');
+        await sendAdminMessage(chatId, buildSystemPromptMenu());
+        return;
+      }
+      updateAdminConfig({ globalSystemPrompt: argStr });
+      recordTelemetryEvent('ADMIN_SYS_PROMPT', `Updated via Telegram (${argStr.length} chars)`);
+      await sendAdminMessage(chatId, buildSystemPromptMenu());
       return;
     }
     case '/help': {
@@ -589,7 +1015,136 @@ async function handleCallbackQuery(query: TelegramCallbackQuery) {
   let toast = '';
 
   if (data === 'adm:home') {
+    clearPendingInput(chatId);
     await editAdminMessage(chatId, messageId, buildMainDashboard());
+  } else if (data === 'adm:qr_menu') {
+    clearPendingInput(chatId);
+    await editAdminMessage(chatId, messageId, buildQrMenu());
+  } else if (data === 'adm:wait_qr_photo') {
+    setPendingInput(chatId, 'qr_photo');
+    toast = 'Send QR photo now';
+    await editAdminMessage(chatId, messageId, {
+      text: [
+        '<b>📷 Send Your UPI QR Code Photo Now</b>',
+        '',
+        'Simply send or forward the <b>QR Code image</b> in this chat (or paste an <code>https://</code> image link).',
+        'It will go live on the Premium Checkout page automatically.',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
+      },
+    });
+  } else if (data === 'adm:wait_upi') {
+    setPendingInput(chatId, 'upi_id');
+    toast = 'Send UPI ID now';
+    await editAdminMessage(chatId, messageId, {
+      text: [
+        '<b>💳 Send Your UPI ID Now</b>',
+        '',
+        'Type and send your UPI ID in this chat (e.g., <code>yourname@okaxis</code> or <code>9876543210@paytm</code>).',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
+      },
+    });
+  } else if (data === 'adm:wait_merchant') {
+    setPendingInput(chatId, 'merchant_name');
+    toast = 'Send Payee Name now';
+    await editAdminMessage(chatId, messageId, {
+      text: [
+        '<b>🏷 Send Payee / Merchant Name</b>',
+        '',
+        'Type and send the Payee Name shown under the QR code.',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
+      },
+    });
+  } else if (data === 'adm:toggle_pay') {
+    const next = !getStoredPaymentSettings().paymentsEnabled;
+    updateStoredPaymentSettings('telegram-admin', { paymentsEnabled: next });
+    toast = next ? 'UPI Payments enabled' : 'UPI Payments paused';
+    await editAdminMessage(chatId, messageId, buildQrMenu());
+  } else if (data === 'adm:clear_qr') {
+    updateStoredPaymentSettings('telegram-admin', { qrImageData: '' });
+    toast = 'QR Code cleared';
+    await editAdminMessage(chatId, messageId, buildQrMenu());
+  } else if (data === 'adm:preview_qr') {
+    const qr = getStoredPaymentSettings().qrImageData;
+    if (!qr) {
+      toast = 'No QR set yet';
+    } else if (/^https?:\/\//i.test(qr)) {
+      await callTelegramApi('sendPhoto', {
+        chat_id: chatId,
+        photo: qr,
+        caption: 'Current Live UPI QR Code',
+      }).catch(() => {});
+      toast = 'QR preview sent';
+    } else if (qr.startsWith('data:image/')) {
+      const base64Part = qr.split(',')[1] || '';
+      const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);base64,/.exec(qr);
+      const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+      const form = new FormData();
+      form.append('chat_id', String(chatId));
+      form.append('caption', 'Current Live UPI QR Code');
+      form.append(
+        'photo',
+        new Blob([Buffer.from(base64Part, 'base64')], { type: mime }),
+        `qr-code.${ext}`
+      );
+      await fetch(`https://api.telegram.org/bot${getBotToken()}/sendPhoto`, {
+        method: 'POST',
+        body: form,
+      }).catch(() => {});
+      toast = 'QR preview sent';
+    }
+  } else if (data === 'adm:prompt_menu') {
+    clearPendingInput(chatId);
+    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+  } else if (data === 'adm:wait_sys_prompt') {
+    setPendingInput(chatId, 'system_prompt');
+    toast = 'Send custom system prompt';
+    await editAdminMessage(chatId, messageId, {
+      text: [
+        '<b>✏️ Send Your Global System Prompt Now</b>',
+        '',
+        'Write and send your custom System Prompt message (up to 4000 characters).',
+        'It will be injected automatically across every AI conversation.',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:prompt_menu' }]],
+      },
+    });
+  } else if (data.startsWith('adm:preset_prompt:')) {
+    const key = data.slice('adm:preset_prompt:'.length);
+    const preset = TELEGRAM_PROMPT_PRESETS[key];
+    if (preset) {
+      updateAdminConfig({ globalSystemPrompt: preset.prompt });
+      recordTelemetryEvent('ADMIN_SYS_PROMPT', `Applied preset: ${preset.label}`);
+      toast = `Applied "${preset.label}" prompt`;
+    }
+    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+  } else if (data === 'adm:toggle_uncensored') {
+    const next = !(getAdminConfig().uncensoredOnlyMode !== false);
+    updateAdminConfig({ uncensoredOnlyMode: next });
+    recordTelemetryEvent('ADMIN_UNCENSORED_MODE', next ? 'Uncensored-Only ON' : 'All Pool');
+    toast = next ? 'Uncensored-Only Pool ON' : 'All Pool enabled';
+    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+  } else if (data === 'adm:clear_sys_prompt') {
+    updateAdminConfig({ globalSystemPrompt: '' });
+    recordTelemetryEvent('ADMIN_SYS_PROMPT', 'Cleared global system prompt');
+    toast = 'Custom prompt cleared';
+    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+  } else if (data === 'adm:wait_announce') {
+    setPendingInput(chatId, 'announcement');
+    toast = 'Send banner text';
+    await editAdminMessage(chatId, messageId, {
+      text: '<b>📢 Send Banner Text</b>\n\nSend the announcement message to display at the top of the website.',
+      reply_markup: {
+        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:announce_menu' }]],
+      },
+    });
   } else if (data === 'adm:toggle_maint') {
     const next = !getAdminConfig().maintenanceMode;
     updateAdminConfig({ maintenanceMode: next });
@@ -646,6 +1201,7 @@ async function handleCallbackQuery(query: TelegramCallbackQuery) {
     toast = `Cleared ${cleared} cooldown(s)`;
     await editAdminMessage(chatId, messageId, buildPoolView());
   } else if (data === 'adm:announce_menu') {
+    clearPendingInput(chatId);
     await editAdminMessage(chatId, messageId, buildAnnounceMenu());
   } else if (data === 'adm:clear_announce') {
     updateAdminConfig({ announcement: '' });
@@ -677,7 +1233,7 @@ async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
   }
 
   const msg = update.message;
-  if (!msg || typeof msg.text !== 'string') return;
+  if (!msg) return;
 
   if (!isAuthorizedAdmin(msg.from, msg.chat)) {
     if (msg.chat.type === 'private') {
@@ -690,6 +1246,18 @@ async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
         text: 'Access denied. Your Telegram user ID is not listed in TELEGRAM_ADMIN_IDS.',
       }).catch(() => {});
     }
+    return;
+  }
+
+  // Handle incoming QR photo or image document first
+  if (await handleIncomingPhotoOrImageDoc(msg.chat.id, msg)) {
+    return;
+  }
+
+  if (typeof msg.text !== 'string') return;
+
+  // Handle pending interactive input (e.g., UPI ID, System Prompt, Banner, QR URL)
+  if (await handlePendingTextInput(msg.chat.id, msg.text)) {
     return;
   }
 
@@ -748,6 +1316,9 @@ export async function startTelegramAdminBot(): Promise<void> {
   void callTelegramApi('setMyCommands', {
     commands: [
       { command: 'admin', description: 'Open live admin control panel' },
+      { command: 'qr', description: 'Upload QR code & manage UPI settings' },
+      { command: 'setupi', description: 'Set live UPI ID' },
+      { command: 'setprompt', description: 'Add or edit global AI System Prompt' },
       { command: 'stats', description: 'View live traffic and security stats' },
       { command: 'maintenance', description: 'Toggle maintenance mode (on/off)' },
       { command: 'setquota', description: 'Set daily Q&A limit per user' },

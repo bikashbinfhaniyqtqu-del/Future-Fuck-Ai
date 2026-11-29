@@ -247,6 +247,42 @@ export function subscribePaymentSettings(
   );
 }
 
+export async function fetchBackendPaymentSettings(): Promise<PaymentSettings | null> {
+  try {
+    const res = await apiFetch('/api/payment-settings');
+    if (!res.ok) return null;
+    const data = (await res.json()) as { settings?: PaymentSettings };
+    if (!data.settings) return null;
+    return data.settings;
+  } catch {
+    return null;
+  }
+}
+
+export function mergePaymentSettings(
+  firestoreSettings: PaymentSettings | null,
+  backendSettings: PaymentSettings | null
+): PaymentSettings | null {
+  if (!firestoreSettings && !backendSettings) return null;
+  if (!firestoreSettings) return backendSettings;
+  if (!backendSettings) return firestoreSettings;
+
+  const backendNewer = (backendSettings.updatedAtMs || 0) > (firestoreSettings.updatedAtMs || 0);
+  const primary = backendNewer ? backendSettings : firestoreSettings;
+  const secondary = backendNewer ? firestoreSettings : backendSettings;
+
+  return {
+    id: 'global',
+    upiId: primary.upiId || secondary.upiId || '',
+    merchantName: primary.merchantName || secondary.merchantName || '',
+    qrImageData: primary.qrImageData || secondary.qrImageData || '',
+    instructions: primary.instructions || secondary.instructions || '',
+    paymentsEnabled: primary.updatedAtMs > 0 ? primary.paymentsEnabled : secondary.paymentsEnabled,
+    updatedBy: primary.updatedBy || secondary.updatedBy || '',
+    updatedAtMs: Math.max(primary.updatedAtMs || 0, secondary.updatedAtMs || 0),
+  };
+}
+
 export function subscribePremiumPlans(
   includeInactive: boolean,
   onData: (plans: PremiumPlan[]) => void,
@@ -589,6 +625,19 @@ export async function savePaymentSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'paymentSettings/global');
   }
+
+  // Also mirror payment settings to backend store so Telegram Bot stays in sync
+  void apiFetch('/api/admin/payment-settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      upiId: clampText(settings.upiId, 120),
+      merchantName: clampText(settings.merchantName, 120),
+      qrImageData: settings.qrImageData.slice(0, 500_000),
+      instructions: clampText(settings.instructions, 2000),
+      paymentsEnabled: Boolean(settings.paymentsEnabled),
+    }),
+  }).catch(() => {});
 }
 
 export async function savePremiumPlan(

@@ -29,9 +29,11 @@ import {
   compressImageToDataUrl,
   DEFAULT_PREMIUM_PLANS,
   fetchAutoIpPaymentStatus,
+  fetchBackendPaymentSettings,
   fetchTrustedServerNowMs,
   formatCountdown,
   formatDurationLabel,
+  mergePaymentSettings,
   normalizeUtrInput,
   submitAutoIpPayment,
   subscribePaymentSettings,
@@ -47,7 +49,12 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
   onRefreshQuota,
   onBackToChat,
 }) => {
-  const [settings, setSettings] = useState<PaymentSettings | null>(null);
+  const [firestoreSettings, setFirestoreSettings] = useState<PaymentSettings | null>(null);
+  const [backendSettings, setBackendSettings] = useState<PaymentSettings | null>(null);
+  const settings = useMemo(
+    () => mergePaymentSettings(firestoreSettings, backendSettings),
+    [firestoreSettings, backendSettings]
+  );
   const [plans, setPlans] = useState<PremiumPlan[]>([]);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
@@ -104,7 +111,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
   // Public payment settings & active plans listeners
   useEffect(() => {
     const unsubSettings = subscribePaymentSettings(
-      (data) => setSettings(data),
+      (data) => setFirestoreSettings(data),
       () => {}
     );
     const unsubPlans = subscribePremiumPlans(
@@ -124,7 +131,13 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
   // Auto-IP visitor subscription, requests, and history polling (zero login required)
   const syncAutoIpStatus = useCallback(async () => {
     try {
-      const snap = await fetchAutoIpPaymentStatus();
+      const [snap, backendPay] = await Promise.all([
+        fetchAutoIpPaymentStatus(),
+        fetchBackendPaymentSettings(),
+      ]);
+      if (backendPay) {
+        setBackendSettings(backendPay);
+      }
       setVisitorLabel(snap.visitorLabel || 'Auto-IP Session');
       setRequests(snap.requests);
       setHistory(snap.history);
@@ -307,7 +320,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[#60A5FA] uppercase tracking-wider mb-2">
+          <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[var(--accent-secondary)] uppercase tracking-wider mb-2">
             <Crown className="w-4 h-4" />
             <span>Time-Based Premium Access</span>
           </div>
@@ -324,7 +337,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
           <button
             type="button"
             onClick={onBackToChat}
-            className="h-10 px-5 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-white text-[13px] font-medium inline-flex items-center gap-2 self-start sm:self-auto cursor-pointer transition-colors"
+            className="h-10 px-5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium inline-flex items-center gap-2 self-start sm:self-auto cursor-pointer transition-colors"
           >
             <Sparkles className="w-4 h-4" />
             <span>Start Unlimited Chat</span>
@@ -333,8 +346,8 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
       </div>
 
       {/* User Subscription Status Dashboard */}
-      <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
+      <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
           <div className="flex items-center gap-3">
             <div
               className={`w-11 h-11 rounded-2xl flex items-center justify-center border ${
@@ -342,7 +355,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
                   : isPremiumExpired
                     ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
-                    : 'bg-[#1989CE]/15 border-[#1989CE]/30 text-[#60A5FA]'
+                    : 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-secondary)]'
               }`}
             >
               <Crown className="w-5 h-5" />
@@ -363,7 +376,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
           </div>
 
           {isPremiumActive && (
-            <div className="rounded-2xl bg-[#151515] border border-emerald-500/25 px-4 py-2.5 text-left sm:text-right">
+            <div className="rounded-2xl bg-[var(--surface-high)] border border-emerald-500/25 px-4 py-2.5 text-left sm:text-right">
               <p className="text-[11px] uppercase tracking-wider text-emerald-300/90 font-medium">
                 Remaining Premium Time
               </p>
@@ -411,7 +424,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
         {/* Pending Verification Banner */}
         {latestPendingRequest && (
           <div className="rounded-2xl bg-[#1989CE]/10 border border-[#1989CE]/30 p-4 flex items-start gap-3">
-            <Clock className="w-5 h-5 text-[#60A5FA] shrink-0 mt-0.5 animate-pulse" />
+            <Clock className="w-5 h-5 text-[var(--accent-secondary)] shrink-0 mt-0.5 animate-pulse" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="text-[14px] font-medium text-white">
@@ -424,7 +437,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
               <p className="text-[12px] text-[#D1D5DB] mt-1">
                 Plan: <span className="text-white font-medium">{latestPendingRequest.planName}</span>{' '}
                 (₹{latestPendingRequest.amount}) · UTR:{' '}
-                <span className="font-mono text-[#60A5FA]">{latestPendingRequest.utr}</span>
+                <span className="font-mono text-[var(--accent-secondary)]">{latestPendingRequest.utr}</span>
               </p>
               <p className="text-[12px] text-[#9CA3AF] mt-1">
                 Your submission is awaiting manual UPI/bank verification by the administrator.
@@ -437,21 +450,21 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
         {/* Active Subscription Details Grid */}
         {subscription && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.06] p-3.5">
+            <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-3.5">
               <p className="text-[11px] text-[#9CA3AF]">Activation Time</p>
               <p className="text-[13px] font-medium text-white mt-1 tabular-nums">
                 {new Date(subscription.activatedAtMs).toLocaleString()}
               </p>
             </div>
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.06] p-3.5">
+            <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-3.5">
               <p className="text-[11px] text-[#9CA3AF]">Expiration Time (Server Verified)</p>
               <p className="text-[13px] font-medium text-white mt-1 tabular-nums">
                 {new Date(subscription.expiresAtMs).toLocaleString()}
               </p>
             </div>
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.06] p-3.5">
+            <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-3.5">
               <p className="text-[11px] text-[#9CA3AF]">Verified By</p>
-              <p className="text-[13px] font-medium text-[#60A5FA] mt-1 truncate">
+              <p className="text-[13px] font-medium text-[var(--accent-secondary)] mt-1 truncate">
                 {subscription.approvedBy}
               </p>
             </div>
@@ -482,8 +495,8 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 onClick={() => setSelectedPlanId(plan.id)}
                 className={`text-left rounded-[22px] p-4 border transition-all cursor-pointer flex flex-col justify-between min-h-[156px] ${
                   isSelected
-                    ? 'bg-[#1989CE]/15 border-[#1989CE] shadow-[0_0_24px_rgba(25,137,206,0.22)]'
-                    : 'bg-[#0A0A0B] border-white/[0.08] hover:border-white/20'
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)] shadow-[0_0_24px_rgba(25,137,206,0.22)]'
+                    : 'bg-[var(--surface-card)] border-[var(--border-strong)] hover:border-white/20'
                 }`}
               >
                 <div>
@@ -500,7 +513,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                       ₹{plan.priceInr}
                     </span>
                   </div>
-                  <p className="text-[12px] font-medium text-[#60A5FA] mt-0.5">
+                  <p className="text-[12px] font-medium text-[var(--accent-secondary)] mt-0.5">
                     {formatDurationLabel(plan.durationMinutes)}
                   </p>
                 </div>
@@ -519,10 +532,10 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
         className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
       >
         {/* Left: Admin QR Code + UPI ID + Instructions */}
-        <div className="lg:col-span-5 rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
+        <div className="lg:col-span-5 rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <QrCode className="w-5 h-5 text-[#60A5FA]" />
+              <QrCode className="w-5 h-5 text-[var(--accent-secondary)]" />
               <h3 className="text-[16px] font-medium text-white">Scan &amp; Pay via UPI</h3>
             </div>
             {settings?.paymentsEnabled ? (
@@ -537,7 +550,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
           </div>
 
           {settings?.paymentsEnabled === false ? (
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.06] p-6 text-center space-y-2">
+            <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-6 text-center space-y-2">
               <AlertTriangle className="w-7 h-7 text-amber-400 mx-auto" />
               <p className="text-[14px] font-medium text-white">Manual Payments Paused</p>
               <p className="text-[12px] text-[#9CA3AF]">
@@ -545,7 +558,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
               </p>
             </div>
           ) : !settings?.qrImageData && !settings?.upiId ? (
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.06] p-6 text-center space-y-2">
+            <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-6 text-center space-y-2">
               <QrCode className="w-7 h-7 text-[#9CA3AF] mx-auto" />
               <p className="text-[14px] font-medium text-white">UPI QR Not Configured Yet</p>
               <p className="text-[12px] text-[#9CA3AF]">
@@ -571,7 +584,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
               )}
 
               {settings.upiId && (
-                <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-3 flex items-center justify-between gap-2">
+                <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-strong)] p-3 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[11px] text-[#9CA3AF]">UPI ID</p>
                     <p className="text-[14px] font-mono text-white truncate">{settings.upiId}</p>
@@ -597,7 +610,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
               )}
 
               {settings.instructions && (
-                <div className="rounded-2xl bg-[#151515]/70 border border-white/[0.06] p-3.5 space-y-1">
+                <div className="rounded-2xl bg-[var(--surface-high)]/70 border border-[var(--border-hairline)] p-3.5 space-y-1">
                   <p className="text-[11px] uppercase tracking-wider text-[#9CA3AF] font-medium">
                     Payment Instructions
                   </p>
@@ -611,7 +624,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
         </div>
 
         {/* Right: Payment Submission Form */}
-        <div className="lg:col-span-7 rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
+        <div className="lg:col-span-7 rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-[17px] font-medium text-white">Submit Payment Details</h3>
@@ -620,7 +633,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 enter your 12-digit UTR / Transaction Reference below for verification.
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-[#151515] border border-white/[0.08] text-[11px] text-[#60A5FA] inline-flex items-center gap-1.5">
+            <span className="px-2.5 py-1 rounded-full bg-[var(--surface-high)] border border-[var(--border-strong)] text-[11px] text-[var(--accent-secondary)] inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>{visitorLabel} · No Login Needed</span>
             </span>
@@ -639,11 +652,11 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                   onChange={(e) => setPayerName(e.target.value)}
                   placeholder="e.g. Rahul / PhonePe"
                   maxLength={60}
-                  className="w-full h-11 px-4 rounded-2xl bg-[#151515] border border-white/[0.1] text-[14px] text-white placeholder:text-[#6B7280] outline-none focus:border-[#1989CE] transition-colors"
+                  className="w-full h-11 px-4 rounded-2xl bg-[var(--surface-high)] border border-white/[0.1] text-[14px] text-white placeholder:text-[#6B7280] outline-none focus:border-[var(--accent-primary)] transition-colors"
                 />
               </div>
               {/* Selected Plan Summary */}
-              <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-4 flex items-center justify-between gap-3 flex-wrap">
+              <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-strong)] p-4 flex items-center justify-between gap-3 flex-wrap">
                 <div>
                   <p className="text-[11px] text-[#9CA3AF]">Selected Plan</p>
                   <p className="text-[15px] font-medium text-white mt-0.5">
@@ -652,7 +665,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 </div>
                 <div className="text-right">
                   <p className="text-[11px] text-[#9CA3AF]">Payable Amount</p>
-                  <p className="text-[20px] font-semibold text-[#60A5FA] tabular-nums">
+                  <p className="text-[20px] font-semibold text-[var(--accent-secondary)] tabular-nums">
                     ₹{selectedPlan?.priceInr ?? 0}
                   </p>
                 </div>
@@ -671,7 +684,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                   onChange={(e) => setUtrInput(e.target.value.toUpperCase())}
                   placeholder="e.g. 432918273645"
                   maxLength={40}
-                  className="w-full h-11 px-4 rounded-2xl bg-[#151515] border border-white/[0.1] text-[14px] font-mono text-white placeholder:text-[#6B7280] outline-none focus:border-[#1989CE] transition-colors"
+                  className="w-full h-11 px-4 rounded-2xl bg-[var(--surface-high)] border border-white/[0.1] text-[14px] font-mono text-white placeholder:text-[#6B7280] outline-none focus:border-[var(--accent-primary)] transition-colors"
                 />
                 <p className="text-[11px] text-[#9CA3AF]">
                   Duplicate UTRs are automatically blocked. Fake or mismatched UTRs will be rejected.
@@ -685,7 +698,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 </label>
 
                 {screenshotData ? (
-                  <div className="rounded-2xl bg-[#151515] border border-white/[0.1] p-3 flex items-center justify-between gap-3">
+                  <div className="rounded-2xl bg-[var(--surface-high)] border border-white/[0.1] p-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <img
                         src={screenshotData}
@@ -714,9 +727,9 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 ) : (
                   <label
                     htmlFor="upi-receipt-file-input"
-                    className="relative w-full h-12 rounded-2xl border border-dashed border-white/15 hover:border-[#1989CE]/60 bg-[#151515]/50 hover:bg-[#151515] text-[13px] text-[#9CA3AF] hover:text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="relative w-full h-12 rounded-2xl border border-dashed border-white/15 hover:border-[#1989CE]/60 bg-[var(--surface-high)]/50 hover:bg-[var(--surface-high)] text-[13px] text-[#9CA3AF] hover:text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
-                    <ImagePlus className="w-4 h-4 text-[#60A5FA]" />
+                    <ImagePlus className="w-4 h-4 text-[var(--accent-secondary)]" />
                     <span>Attach UPI receipt screenshot (optional)</span>
                     <input
                       id="upi-receipt-file-input"
@@ -758,7 +771,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting || !canAcceptPayments}
-                  className="h-11 px-6 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-45 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors shadow-[0_0_20px_rgba(25,137,206,0.28)]"
+                  className="h-11 px-6 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors shadow-[0_0_20px_rgba(25,137,206,0.28)]"
                 >
                   {submitting ? (
                     <>
@@ -778,9 +791,9 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
       </div>
 
       {/* Purchase & Verification History */}
-      <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-4">
+      <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-4">
           <div className="flex items-center gap-2">
-            <History className="w-5 h-5 text-[#60A5FA]" />
+            <History className="w-5 h-5 text-[var(--accent-secondary)]" />
             <h3 className="text-[17px] font-medium text-white">
               Payment Requests &amp; Purchase History
             </h3>
@@ -803,7 +816,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 return (
                   <div
                     key={reqItem.id}
-                    className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2.5 flex-wrap">

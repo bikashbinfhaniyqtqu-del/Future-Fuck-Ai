@@ -119,10 +119,10 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
               ? { duration: 2.2, repeat: Infinity, ease: 'easeInOut' }
               : { duration: 0.25 }
           }
-          className="pointer-events-none absolute -inset-px rounded-[25px] bg-[radial-gradient(ellipse_at_50%_0%,rgba(25,137,206,0.5),rgba(96,165,250,0.12)_60%,transparent_100%)] blur-md"
+          className="pointer-events-none absolute -inset-px rounded-[25px] composer-glow blur-md"
         />
 
-        <div className="relative rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.035)] transition-colors focus-within:border-white/25">
+        <div className="relative rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] shadow-[0_24px_60px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.035)] transition-colors focus-within:border-[var(--accent-secondary)]/50">
           {/* Attachment Preview */}
           <AnimatePresence>
             {attachment && (
@@ -133,7 +133,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                 transition={{ duration: 0.16 }}
                 className="px-5 pt-4 flex items-center gap-3"
               >
-                <div className="inline-flex items-center gap-2.5 rounded-[16px] bg-[#151515] border border-white/[0.08] p-2 pr-3">
+                <div className="inline-flex items-center gap-2.5 rounded-[16px] bg-[var(--surface-high)] border border-[var(--border-strong)] p-2 pr-3">
                   {attachment.previewUrl ? (
                     <img
                       src={attachment.previewUrl}
@@ -218,7 +218,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                     type="button"
                     onClick={onResetPreferredModel}
                     title="Click to return to Auto Uncensored routing"
-                    className="h-8 px-3 rounded-full bg-[#1989CE]/15 border border-[#1989CE]/35 text-[11.5px] text-[#60A5FA] hover:text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-8 px-3 rounded-full bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 text-[11.5px] text-[var(--accent-secondary)] hover:text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <span className="max-w-[120px] truncate">{formatPinnedModelLabel(preferredModel)}</span>
                     <X className="w-3 h-3 shrink-0" />
@@ -239,7 +239,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
               ) : quota ? (
                 <span
                   className={`text-[11px] tabular-nums truncate ${
-                    isMaintenance || isQuotaExhausted ? 'text-amber-400' : 'text-[#9CA3AF]'
+                    isMaintenance || isQuotaExhausted ? 'text-amber-400' : 'text-[var(--text-subtle)]'
                   }`}
                 >
                   {isMaintenance ? (
@@ -251,7 +251,7 @@ export const PromptComposer: React.FC<PromptComposerProps> = ({
                         <button
                           type="button"
                           onClick={onOpenPremium}
-                          className="underline text-[#60A5FA] hover:text-white cursor-pointer"
+                          className="underline text-[var(--accent-secondary)] hover:text-white cursor-pointer"
                         >
                           Upgrade
                         </button>

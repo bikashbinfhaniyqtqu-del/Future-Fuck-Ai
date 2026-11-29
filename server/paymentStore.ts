@@ -133,6 +133,17 @@ export interface ProcessedPaymentRecord {
   reason?: string;
 }
 
+export interface StoredPaymentSettings {
+  id: 'global';
+  upiId: string;
+  merchantName: string;
+  qrImageData: string;
+  instructions: string;
+  paymentsEnabled: boolean;
+  updatedBy: string;
+  updatedAtMs: number;
+}
+
 interface PaymentStoreState {
   processedRequests: Record<string, ProcessedPaymentRecord>;
   usedUtrs: Record<string, string>;
@@ -140,7 +151,20 @@ interface PaymentStoreState {
   paymentRequests: Record<string, StoredPaymentRequest>;
   paymentHistory: StoredPaymentHistoryItem[];
   adminLogs: StoredAdminLogItem[];
+  paymentSettings: StoredPaymentSettings;
 }
+
+const DEFAULT_PAYMENT_SETTINGS: StoredPaymentSettings = {
+  id: 'global',
+  upiId: '',
+  merchantName: 'Future Fuck AI',
+  qrImageData: '',
+  instructions:
+    '1. Scan QR or copy UPI ID and pay the exact plan amount.\n2. Enter your 12-digit UTR number after payment.\n3. Wait for manual verification (usually 1-5 mins).',
+  paymentsEnabled: true,
+  updatedBy: '',
+  updatedAtMs: 0,
+};
 
 let storeState: PaymentStoreState = loadPaymentStore();
 let persistTimer: NodeJS.Timeout | null = null;
@@ -163,6 +187,14 @@ function loadPaymentStore(): PaymentStoreState {
             : {},
         paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory : [],
         adminLogs: Array.isArray(raw.adminLogs) ? raw.adminLogs : [],
+        paymentSettings:
+          raw.paymentSettings && typeof raw.paymentSettings === 'object'
+            ? {
+                ...DEFAULT_PAYMENT_SETTINGS,
+                ...raw.paymentSettings,
+                id: 'global',
+              }
+            : { ...DEFAULT_PAYMENT_SETTINGS },
       };
     }
   } catch {
@@ -175,6 +207,7 @@ function loadPaymentStore(): PaymentStoreState {
     paymentRequests: {},
     paymentHistory: [],
     adminLogs: [],
+    paymentSettings: { ...DEFAULT_PAYMENT_SETTINGS },
   };
 }
 
@@ -784,4 +817,59 @@ export function getAdminPaymentsSnapshot() {
     history: storeState.paymentHistory,
     logs: storeState.adminLogs,
   };
+}
+
+export function getStoredPaymentSettings(): StoredPaymentSettings {
+  return storeState.paymentSettings;
+}
+
+export function updateStoredPaymentSettings(
+  actor: string,
+  patch: Partial<Omit<StoredPaymentSettings, 'id' | 'updatedBy' | 'updatedAtMs'>>
+): StoredPaymentSettings {
+  const prev = storeState.paymentSettings;
+  const nowMs = Date.now();
+  const next: StoredPaymentSettings = {
+    id: 'global',
+    upiId:
+      typeof patch.upiId === 'string' ? patch.upiId.trim().slice(0, 120) : prev.upiId,
+    merchantName:
+      typeof patch.merchantName === 'string'
+        ? patch.merchantName.trim().slice(0, 120)
+        : prev.merchantName,
+    qrImageData:
+      typeof patch.qrImageData === 'string'
+        ? patch.qrImageData.trim().slice(0, 500_000)
+        : prev.qrImageData,
+    instructions:
+      typeof patch.instructions === 'string'
+        ? patch.instructions.trim().slice(0, 2000)
+        : prev.instructions,
+    paymentsEnabled:
+      typeof patch.paymentsEnabled === 'boolean' ? patch.paymentsEnabled : prev.paymentsEnabled,
+    updatedBy: actor.trim().slice(0, 254) || 'admin',
+    updatedAtMs: nowMs,
+  };
+  storeState.paymentSettings = next;
+
+  storeState.adminLogs.unshift({
+    id: `log_${nowMs.toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    action: 'UPDATE_PAYMENT_SETTINGS',
+    actorEmail: next.updatedBy,
+    targetId: 'global',
+    detail: `Payments ${next.paymentsEnabled ? 'ON' : 'OFF'} | UPI: ${next.upiId || 'unset'} | QR: ${
+      next.qrImageData ? 'SET' : 'EMPTY'
+    }`,
+    createdAtMs: nowMs,
+  });
+  if (storeState.adminLogs.length > 500) {
+    storeState.adminLogs.length = 500;
+  }
+
+  schedulePersistStore();
+  recordTelemetryEvent(
+    'PAYMENT_SETTINGS',
+    `${next.updatedBy} updated QR/UPI (QR=${next.qrImageData ? 'set' : 'empty'}, UPI=${next.upiId || 'unset'})`
+  );
+  return next;
 }

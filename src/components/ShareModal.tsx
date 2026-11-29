@@ -77,7 +77,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="w-full max-w-lg rounded-[24px] bg-[#0A0A0B] border border-white/15 p-6 space-y-5 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+            className="w-full max-w-lg rounded-[24px] bg-[var(--surface-card)] border border-white/15 p-6 space-y-5 shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1 min-w-0">
@@ -99,7 +99,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             </div>
 
             {!isSignedIn ? (
-              <div className="rounded-[18px] bg-[#151515] border border-white/[0.08] p-4 space-y-4">
+              <div className="rounded-[18px] bg-[var(--surface-high)] border border-[var(--border-strong)] p-4 space-y-4">
                 <p className="text-[13px] text-[#D1D5DB] leading-relaxed">
                   Copy the full conversation transcript or download it as Markdown to share anywhere
                   instantly — no login required.
@@ -118,7 +118,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     type="button"
                     whileTap={{ scale: 0.96 }}
                     onClick={() => void handleCopyText()}
-                    className="h-10 px-5 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-10 px-5 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[13px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {copiedText ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     <span>{copiedText ? 'Copied!' : 'Copy Conversation'}</span>
@@ -127,17 +127,17 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               </div>
             ) : (
               <>
-                <div className="rounded-[18px] bg-black border border-white/[0.08] p-4 space-y-3">
-                  <div className="flex items-center gap-2 text-[12px] text-[#60A5FA]">
+                <div className="rounded-[18px] bg-[var(--bg-canvas)] border border-[var(--border-strong)] p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-[12px] text-[var(--accent-secondary)]">
                     <Globe className="w-3.5 h-3.5 shrink-0" />
                     <span>Anyone with this link can view a read-only snapshot</span>
                   </div>
 
                   {isGenerating ? (
-                    <div className="h-11 rounded-[14px] bg-[#151515] px-4 flex items-center gap-3 text-[13px] text-[#9CA3AF]">
+                    <div className="h-11 rounded-[14px] bg-[var(--surface-high)] px-4 flex items-center gap-3 text-[13px] text-[#9CA3AF]">
                       <span className="inline-flex items-end gap-0.5 h-3.5" aria-hidden="true">
                         <span className="w-[3px] h-3 rounded-full bg-[#1989CE] animate-eq-1 origin-bottom" />
-                        <span className="w-[3px] h-3.5 rounded-full bg-[#60A5FA] animate-eq-2 origin-bottom" />
+                        <span className="w-[3px] h-3.5 rounded-full bg-[var(--accent-secondary)] animate-eq-2 origin-bottom" />
                         <span className="w-[3px] h-2.5 rounded-full bg-[#1989CE] animate-eq-3 origin-bottom" />
                       </span>
                       <span>Creating read-only snapshot...</span>
@@ -152,14 +152,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                         value={shareUrl}
                         aria-label="Shareable public link"
                         onFocus={(e) => e.currentTarget.select()}
-                        className="flex-1 min-w-0 h-11 px-3.5 rounded-[14px] bg-[#151515] border border-white/[0.08] text-[13px] font-mono text-[#E6E6E6] outline-none"
+                        className="flex-1 min-w-0 h-11 px-3.5 rounded-[14px] bg-[var(--surface-high)] border border-[var(--border-strong)] text-[13px] font-mono text-[#E6E6E6] outline-none"
                       />
                       <motion.button
                         type="button"
                         whileHover={{ scale: 1.02 }}
                         whileTap={{ scale: 0.96 }}
                         onClick={handleCopy}
-                        className="h-11 px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] text-[#F4F9FD] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="h-11 px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-[#F4F9FD] text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {copied ? (
                           <>

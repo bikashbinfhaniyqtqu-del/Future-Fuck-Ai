@@ -27,6 +27,7 @@ import {
   upsertUserProfile,
 } from './services/firestoreService';
 import {
+  AppTheme,
   AttachmentPreview,
   ChatMessage,
   ChatThread,
@@ -59,6 +60,7 @@ import {
 const LOCAL_THREADS_KEY = 'ff_autoip_threads_v1';
 const LOCAL_MESSAGES_KEY = 'ff_autoip_messages_v1';
 const LOCAL_PROMPTS_KEY = 'ff_autoip_prompts_v1';
+const THEME_STORAGE_KEY = 'ff_ui_theme_v1';
 
 function readLocalJson<T>(key: string, fallback: T): T {
   try {
@@ -85,6 +87,28 @@ function WorkspaceApp() {
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      return window.localStorage.getItem(THEME_STORAGE_KEY) === 'midnight-indigo'
+        ? 'midnight-indigo'
+        : 'deep-dark';
+    } catch {
+      return 'deep-dark';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage quota warnings
+    }
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'deep-dark' ? 'midnight-indigo' : 'deep-dark'));
+  }, []);
 
   // Firestore-backed state (when Admin signs in)
   const [cloudThreads, setCloudThreads] = useState<ChatThread[]>([]);
@@ -984,7 +1008,7 @@ function WorkspaceApp() {
   };
 
   return (
-    <div className="h-dvh w-full bg-black text-white flex flex-col overflow-hidden">
+    <div className="h-dvh w-full bg-[var(--bg-canvas)] text-white flex flex-col overflow-hidden transition-colors duration-200">
       {!safetyAccepted && <SafetyDisclaimerGate onAccept={handleAcceptSafetyPolicy} />}
       <TopNav
         activeTab={activeTab}
@@ -995,6 +1019,8 @@ function WorkspaceApp() {
         onSignOut={handleSignOut}
         isAdmin={isAdminUser}
         isPremiumActive={isPremiumActive}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       <AnimatePresence>
@@ -1041,7 +1067,7 @@ function WorkspaceApp() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.18 }}
-              className="px-6 py-2 bg-[#1989CE]/15 border-b border-[#1989CE]/30 flex items-center justify-between gap-4 text-[13px] text-[#E6E6E6]"
+              className="px-6 py-2 bg-[var(--accent-soft)] border-b border-[var(--accent-border)] flex items-center justify-between gap-4 text-[13px] text-[#E6E6E6]"
             >
               <span className="truncate">{quota.announcement}</span>
               <button
@@ -1072,10 +1098,12 @@ function WorkspaceApp() {
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           isAdmin={isAdminUser}
+          theme={theme}
+          onChangeTheme={setTheme}
         />
 
         {/* Main Viewport */}
-        <main className="flex-1 min-w-0 flex flex-col relative overflow-hidden bg-black">
+        <main className="flex-1 min-w-0 flex flex-col relative overflow-hidden bg-[var(--bg-canvas)] transition-colors duration-200">
           <AnimatePresence mode="wait">
             {activeTab === 'reasoning' && (
               <motion.div
@@ -1216,11 +1244,11 @@ function WorkspaceApp() {
                     />
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 -top-12 h-[360px] sm:h-[420px] animate-aurora bg-[radial-gradient(ellipse_55%_50%_at_50%_15%,rgba(25,137,206,0.22),rgba(96,165,250,0.06)_50%,transparent_100%)]"
+                      className="pointer-events-none absolute inset-x-0 -top-12 h-[360px] sm:h-[420px] animate-aurora aurora-layer-1"
                     />
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 top-8 h-[320px] sm:h-[380px] animate-aurora-counter bg-[radial-gradient(ellipse_45%_45%_at_58%_25%,rgba(96,165,250,0.12),rgba(25,137,206,0.04)_55%,transparent_100%)]"
+                      className="pointer-events-none absolute inset-x-0 top-8 h-[320px] sm:h-[380px] animate-aurora-counter aurora-layer-2"
                     />
 
                     <div className="relative max-w-[840px] mx-auto px-3.5 sm:px-8 py-8 sm:py-14 min-h-full flex flex-col">
@@ -1284,7 +1312,7 @@ function WorkspaceApp() {
                         className="mt-5 sm:mt-6 text-center text-[12px] text-[#9CA3AF]"
                       >
                         Engineered by{' '}
-                        <span className="font-medium bg-gradient-to-r from-white via-[#D8E7FF] to-[#60A5FA] bg-clip-text text-transparent">
+                        <span className="font-medium bg-gradient-to-r from-white via-[#D8E7FF] to-[var(--accent-secondary)] bg-clip-text text-transparent">
                           Bikash Bindhani
                         </span>
                       </motion.p>
@@ -1299,7 +1327,7 @@ function WorkspaceApp() {
                         initial={{ opacity: 0, y: -6 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.18 }}
-                        className="px-3.5 sm:px-6 py-2.5 sm:py-3 border-b border-white/[0.06] flex items-center justify-between gap-3 shrink-0 bg-black/80 backdrop-blur-xs"
+                        className="px-3.5 sm:px-6 py-2.5 sm:py-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3 shrink-0 bg-[var(--bg-header)] backdrop-blur-xs"
                       >
                         <div className="min-w-0">
                           <h1 className="text-[14px] sm:text-[15px] font-medium text-white truncate">
@@ -1318,7 +1346,7 @@ function WorkspaceApp() {
                             whileTap={{ scale: 0.96 }}
                             onClick={() => void handleOpenShare()}
                             disabled={isStreaming || activeMessages.length === 0}
-                            className="h-8 sm:h-9 px-3 sm:px-4 rounded-full bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-45 text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                            className="h-8 sm:h-9 px-3 sm:px-4 rounded-full bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-[#F4F9FD] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                           >
                             <Share2 className="w-3.5 h-3.5" />
                             <span>Share</span>
@@ -1360,7 +1388,7 @@ function WorkspaceApp() {
                     </div>
 
                     {/* Pinned Composer */}
-                    <div className="px-3 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5 pt-2 bg-gradient-to-t from-black via-black to-transparent shrink-0">
+                    <div className="px-3 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5 pt-2 bg-gradient-to-t from-[var(--bg-canvas)] via-[var(--bg-canvas)] to-transparent shrink-0">
                       <div className="max-w-[820px] mx-auto">
                         <PromptComposer
                           input={input}

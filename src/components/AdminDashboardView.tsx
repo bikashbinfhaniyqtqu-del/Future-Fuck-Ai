@@ -42,10 +42,12 @@ import {
   deletePremiumPlan,
   fetchAdminBackendPayments,
   fetchAdminRuntimeState,
+  fetchBackendPaymentSettings,
   fetchTrustedServerNowMs,
   formatCountdown,
   formatDurationLabel,
   isAdminEmail,
+  mergePaymentSettings,
   rejectPaymentRequestAtomic,
   savePaymentSettings,
   savePremiumPlan,
@@ -178,15 +180,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       setNowTickMs(Date.now());
     }, 1000);
 
-    const unsubSettings = subscribePaymentSettings((data) => {
-      setSettings(data);
-      if (data) {
-        setUpiId(data.upiId);
-        setMerchantName(data.merchantName);
-        setQrImageData(data.qrImageData);
-        setInstructions(data.instructions);
-        setPaymentsEnabled(data.paymentsEnabled);
+    let firestoreSettingsSnap: PaymentSettings | null = null;
+    let backendSettingsSnap: PaymentSettings | null = null;
+    const applyMergedSettings = () => {
+      const merged = mergePaymentSettings(firestoreSettingsSnap, backendSettingsSnap);
+      setSettings(merged);
+      if (merged) {
+        setUpiId(merged.upiId);
+        setMerchantName(merged.merchantName);
+        setQrImageData(merged.qrImageData);
+        setInstructions(merged.instructions);
+        setPaymentsEnabled(merged.paymentsEnabled);
       }
+    };
+
+    const unsubSettings = subscribePaymentSettings((data) => {
+      firestoreSettingsSnap = data;
+      applyMergedSettings();
     });
     const unsubPlans = subscribePremiumPlans(true, setPlans);
     const unsubReqs = subscribeAllPaymentRequests(setRequests);
@@ -196,11 +206,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
 
     const syncBackendPayments = async () => {
       try {
-        const snap = await fetchAdminBackendPayments();
+        const [snap, backendPay] = await Promise.all([
+          fetchAdminBackendPayments(),
+          fetchBackendPaymentSettings(),
+        ]);
         setBackendRequests(snap.requests);
         setBackendSubscriptions(snap.subscriptions);
         setBackendHistory(snap.history);
         setBackendLogs(snap.logs);
+        if (backendPay) {
+          backendSettingsSnap = backendPay;
+          applyMergedSettings();
+        }
       } catch {
         // Non-fatal; Firestore listeners continue
       }
@@ -689,9 +706,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   return (
     <div className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.06] pb-5">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[var(--border-hairline)] pb-5">
         <div>
-          <p className="text-[12px] font-medium text-[#60A5FA] uppercase tracking-wider mb-1">
+          <p className="text-[12px] font-medium text-[var(--accent-secondary)] uppercase tracking-wider mb-1">
             Admin Control Center
           </p>
           <h1 className="text-[24px] sm:text-[30px] font-medium tracking-tight text-white">
@@ -728,12 +745,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               className={`min-h-[54px] px-3.5 py-2.5 rounded-2xl text-left flex items-center gap-3 transition-colors cursor-pointer border ${
                 active
                   ? 'bg-[#1989CE] border-[#1989CE] text-white shadow-[0_6px_24px_rgba(25,137,206,0.28)]'
-                  : 'bg-[#0A0A0B] border-white/[0.08] text-[#D1D5DB] hover:bg-[#151515] hover:text-white'
+                  : 'bg-[var(--surface-card)] border-[var(--border-strong)] text-[#D1D5DB] hover:bg-[var(--surface-high)] hover:text-white'
               }`}
             >
               <span
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                  active ? 'bg-white/15 text-white' : 'bg-[#151515] text-[#60A5FA]'
+                  active ? 'bg-white/15 text-white' : 'bg-[var(--surface-high)] text-[var(--accent-secondary)]'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -759,7 +776,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       {sectionTab === 'queue' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[#0A0A0B] border border-white/[0.08] w-full sm:w-auto">
+            <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[var(--surface-card)] border border-[var(--border-strong)] w-full sm:w-auto">
               {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((st) => (
                 <button
                   key={st}
@@ -767,7 +784,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   onClick={() => setQueueFilter(st)}
                   className={`h-9 px-3 rounded-xl text-[12px] font-medium cursor-pointer transition-colors ${
                     queueFilter === st
-                      ? 'bg-[#151515] text-white'
+                      ? 'bg-[var(--surface-high)] text-white'
                       : 'text-[#9CA3AF] hover:text-white'
                   }`}
                 >
@@ -791,8 +808,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
           )}
 
           {filteredRequests.length === 0 ? (
-            <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-10 text-center space-y-2">
-              <CheckCircle2 className="w-8 h-8 text-[#60A5FA] mx-auto" />
+            <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-10 text-center space-y-2">
+              <CheckCircle2 className="w-8 h-8 text-[var(--accent-secondary)] mx-auto" />
               <p className="text-[15px] font-medium text-white">
                 No {queueFilter === 'ALL' ? '' : queueFilter.toLowerCase()} payment requests
               </p>
@@ -815,14 +832,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 return (
                   <div
                     key={item.id}
-                    className="rounded-[22px] bg-[#0A0A0B] border border-white/[0.08] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    className="rounded-[22px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                   >
                     <div className="space-y-2 min-w-0 flex-1">
                       <div className="flex items-center gap-2.5 flex-wrap text-[14px]">
                         <span className="text-[17px] font-semibold text-white">
                           ₹{item.amount}
                         </span>
-                        <span className="text-[#60A5FA] font-medium">
+                        <span className="text-[var(--accent-secondary)] font-medium">
                           {item.planName} ({formatDurationLabel(item.durationMinutes)})
                         </span>
                         <span aria-hidden="true" className="text-[#4B5563]">·</span>
@@ -907,8 +924,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
 
       {/* SECTION 2: DEDICATED 1-TAP UPI QR CODE MANAGER */}
       {sectionTab === 'qr' && (
-        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-4">
+        <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
             <div>
               <h2 className="text-[18px] font-medium text-white">UPI QR Code (1-Tap Publish)</h2>
               <p className="text-[13px] text-[#9CA3AF] mt-0.5">
@@ -927,7 +944,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-6 flex flex-col items-center justify-center min-h-[250px]">
+            <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-strong)] p-6 flex flex-col items-center justify-center min-h-[250px]">
               {qrImageData ? (
                 <div className="rounded-xl bg-white p-3 max-w-[230px] shadow-lg">
                   <img
@@ -938,7 +955,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 </div>
               ) : (
                 <div className="text-center space-y-2 text-[#9CA3AF]">
-                  <QrCode className="w-12 h-12 text-[#60A5FA] mx-auto" />
+                  <QrCode className="w-12 h-12 text-[var(--accent-secondary)] mx-auto" />
                   <p className="text-[14px] text-white font-medium">No QR Code Set Yet</p>
                   <p className="text-[12px]">Tap the blue button to select &amp; auto-publish your QR image.</p>
                 </div>
@@ -950,7 +967,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 {/* Button 1: 1-Tap Upload & Auto-Publish */}
                 <label
                   htmlFor="admin-qr-file-input"
-                  className={`relative h-12 px-5 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] text-white text-[14px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_24px_rgba(25,137,206,0.28)] ${
+                  className={`relative h-12 px-5 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-white text-[14px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_24px_rgba(25,137,206,0.28)] ${
                     savingSettings ? 'opacity-60 pointer-events-none' : ''
                   }`}
                 >
@@ -977,7 +994,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 </label>
 
                 {/* Button 2: Paste Image Link & Auto-Publish */}
-                <div className="rounded-xl bg-[#151515] border border-white/[0.08] p-2.5 space-y-2">
+                <div className="rounded-xl bg-[var(--surface-high)] border border-[var(--border-strong)] p-2.5 space-y-2">
                   <p className="text-[11px] text-[#9CA3AF] px-1">Or paste direct QR image link:</p>
                   <div className="flex items-center gap-2">
                     <input
@@ -985,7 +1002,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                       value={qrUrlDraft}
                       onChange={(e) => setQrUrlDraft(e.target.value)}
                       placeholder="https://example.com/my-upi-qr.png"
-                      className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-black/50 border border-white/[0.1] text-[12px] text-white placeholder:text-[#6B7280] outline-none focus:border-[#1989CE]"
+                      className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-black/50 border border-white/[0.1] text-[12px] text-white placeholder:text-[#6B7280] outline-none focus:border-[var(--accent-primary)]"
                     />
                     <button
                       type="button"
@@ -1032,9 +1049,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       {sectionTab === 'upi' && (
         <form
           onSubmit={(e) => void handleSaveSettings(e, 'UPI ID and checkout settings saved live.')}
-          className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5"
+          className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-5"
         >
-          <div className="flex items-center justify-between gap-4 flex-wrap border-b border-white/[0.06] pb-4">
+          <div className="flex items-center justify-between gap-4 flex-wrap border-b border-[var(--border-hairline)] pb-4">
             <div>
               <h2 className="text-[18px] font-medium text-white">UPI ID &amp; Checkout Switch</h2>
               <p className="text-[13px] text-[#9CA3AF] mt-0.5">
@@ -1064,7 +1081,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 onChange={(e) => setUpiId(e.target.value)}
                 placeholder="yourname@okaxis / yournumber@paytm"
                 maxLength={120}
-                className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[14px] font-mono text-white outline-none focus:border-[#1989CE]"
+                className="w-full h-11 px-4 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[14px] font-mono text-white outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
 
@@ -1078,7 +1095,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 onChange={(e) => setMerchantName(e.target.value)}
                 placeholder="Bikash Bindhani"
                 maxLength={120}
-                className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[14px] text-white outline-none focus:border-[#1989CE]"
+                className="w-full h-11 px-4 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[14px] text-white outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
           </div>
@@ -1093,12 +1110,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               onChange={(e) => setInstructions(e.target.value)}
               placeholder="1. Scan QR or copy UPI ID and pay the exact plan amount.&#10;2. Enter your 12-digit UTR number after payment.&#10;3. Wait for manual verification (usually 1-5 mins)."
               maxLength={2000}
-              className="w-full p-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y"
+              className="w-full p-4 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)] resize-y"
             />
           </div>
 
           {/* Quick QR Uploader inside UPI & Checkout tab as well */}
-          <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-strong)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               {qrImageData ? (
                 <img
@@ -1108,7 +1125,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 />
               ) : (
                 <div className="w-14 h-14 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center shrink-0">
-                  <QrCode className="w-6 h-6 text-[#60A5FA]" />
+                  <QrCode className="w-6 h-6 text-[var(--accent-secondary)]" />
                 </div>
               )}
               <div>
@@ -1124,7 +1141,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               htmlFor="admin-qr-file-input-upi"
               className="relative h-10 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-[12px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
             >
-              <Upload className="w-3.5 h-3.5 text-[#60A5FA]" />
+              <Upload className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
               <span>{qrImageData ? 'Change QR' : 'Upload QR'}</span>
               <input
                 id="admin-qr-file-input-upi"
@@ -1152,7 +1169,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
             <button
               type="submit"
               disabled={savingSettings}
-              className="h-11 px-6 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer"
+              className="h-11 px-6 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer"
             >
               {savingSettings ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1170,7 +1187,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={(e) => void handleSavePlan(e)}
-            className="lg:col-span-5 rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-4"
+            className="lg:col-span-5 rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-[17px] font-medium text-white">
@@ -1196,7 +1213,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 onChange={(e) => setPlanName(e.target.value)}
                 placeholder="e.g. Basic"
                 maxLength={60}
-                className="w-full h-10 px-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                className="w-full h-10 px-3.5 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
 
@@ -1210,7 +1227,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   max={100000}
                   value={planPrice}
                   onChange={(e) => setPlanPrice(e.target.value)}
-                  className="w-full h-10 px-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                  className="w-full h-10 px-3.5 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)]"
                 />
               </div>
               <div className="space-y-1.5">
@@ -1222,12 +1239,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   max={525600}
                   value={planDuration}
                   onChange={(e) => setPlanDuration(e.target.value)}
-                  className="w-full h-10 px-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                  className="w-full h-10 px-3.5 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)]"
                 />
               </div>
             </div>
 
-            <p className="text-[11px] text-[#60A5FA]">
+            <p className="text-[11px] text-[var(--accent-secondary)]">
               Preview duration: {formatDurationLabel(Number(planDuration) || 0)}
             </p>
 
@@ -1239,7 +1256,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 onChange={(e) => setPlanDesc(e.target.value)}
                 placeholder="Short feature summary"
                 maxLength={240}
-                className="w-full h-10 px-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                className="w-full h-10 px-3.5 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
 
@@ -1252,7 +1269,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   max={1000}
                   value={planSort}
                   onChange={(e) => setPlanSort(e.target.value)}
-                  className="w-full h-9 px-3 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                  className="w-full h-9 px-3 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)]"
                 />
               </div>
 
@@ -1283,7 +1300,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               <button
                 type="submit"
                 disabled={savingPlan}
-                className="h-10 px-4 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>{editingPlanId ? 'Update Plan' : 'Add Plan'}</span>
@@ -1295,16 +1312,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 onClick={() => void handleSeedDefaults()}
                 className="h-10 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#E6E6E6] text-[12px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#60A5FA]" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent-secondary)]" />
                 <span>Seed 5 Plans</span>
               </button>
             </div>
           </form>
 
-          <div className="lg:col-span-7 rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
+          <div className="lg:col-span-7 rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-3">
             <h2 className="text-[17px] font-medium text-white">Configured Plans</h2>
             {plans.length === 0 ? (
-              <div className="rounded-2xl bg-[#151515] border border-white/[0.06] p-6 text-center space-y-2">
+              <div className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-6 text-center space-y-2">
                 <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto" />
                 <p className="text-[14px] text-white">No plans stored in database yet</p>
                 <p className="text-[12px] text-[#9CA3AF]">
@@ -1316,12 +1333,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 {plans.map((p) => (
                   <div
                     key={p.id}
-                    className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 flex items-center justify-between gap-3 flex-wrap"
+                    className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-4 flex items-center justify-between gap-3 flex-wrap"
                   >
                     <div>
                       <div className="flex items-center gap-2 text-[14px]">
                         <span className="font-semibold text-white">{p.name}</span>
-                        <span className="font-semibold text-[#60A5FA]">₹{p.priceInr}</span>
+                        <span className="font-semibold text-[var(--accent-secondary)]">₹{p.priceInr}</span>
                         <span className="text-[12px] text-[#9CA3AF]">
                           · {formatDurationLabel(p.durationMinutes)}
                         </span>
@@ -1359,8 +1376,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
 
       {/* SECTION 5: LIVE PREMIUM SUBSCRIPTIONS */}
       {sectionTab === 'subscriptions' && (
-        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-4">
-          <div className="border-b border-white/[0.06] pb-3">
+        <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-4">
+          <div className="border-b border-[var(--border-hairline)] pb-3">
             <h2 className="text-[18px] font-medium text-white">User Subscriptions</h2>
             <p className="text-[13px] text-[#9CA3AF]">
               Real-time subscription status and server-synced countdown for every premium user.
@@ -1379,13 +1396,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 return (
                   <div
                     key={sub.userId}
-                    className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap text-[14px]">
                         <span className="font-medium text-white truncate">{sub.userEmail}</span>
                         <span className="text-[#4B5563]">·</span>
-                        <span className="text-[#60A5FA] font-medium">{sub.planName}</span>
+                        <span className="text-[var(--accent-secondary)] font-medium">{sub.planName}</span>
                         <span className="text-[#4B5563]">·</span>
                         <span className={isLive ? 'text-emerald-400 font-semibold text-[12px]' : 'text-red-400 text-[12px]'}>
                           {isLive ? 'ACTIVE' : 'EXPIRED'}
@@ -1420,8 +1437,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
 
       {/* SECTION 6: PAYMENT HISTORY LEDGER */}
       {sectionTab === 'history' && (
-        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
-          <div className="border-b border-white/[0.06] pb-3">
+        <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-3">
+          <div className="border-b border-[var(--border-hairline)] pb-3">
             <h2 className="text-[18px] font-medium text-white">Verified Payment Ledger</h2>
             <p className="text-[13px] text-[#9CA3AF]">
               Immutable record of all approved and rejected UPI transactions.
@@ -1436,7 +1453,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               {mergedHistory.map((h) => (
                 <div
                   key={h.id}
-                  className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 text-[13px] space-y-1"
+                  className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-4 text-[13px] space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-white">
@@ -1468,8 +1485,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
 
       {/* SECTION 7: ADMIN AUDIT LOGS */}
       {sectionTab === 'logs' && (
-        <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-3">
-          <div className="border-b border-white/[0.06] pb-3">
+        <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-3">
+          <div className="border-b border-[var(--border-hairline)] pb-3">
             <h2 className="text-[18px] font-medium text-white">Admin Audit Logs</h2>
             <p className="text-[13px] text-[#9CA3AF]">
               Tamper-proof trail of settings edits, plan updates, approvals, and rejections.
@@ -1484,10 +1501,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               {mergedLogs.map((log) => (
                 <div
                   key={log.id}
-                  className="rounded-2xl bg-[#151515] border border-white/[0.06] p-4 text-[12px] space-y-1"
+                  className="rounded-2xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-4 text-[12px] space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="font-mono text-[#60A5FA] font-semibold">{log.action}</span>
+                    <span className="font-mono text-[var(--accent-secondary)] font-semibold">{log.action}</span>
                     <span className="text-[11px] text-[#9CA3AF]">
                       {new Date(log.createdAtMs).toLocaleString()}
                     </span>
@@ -1504,8 +1521,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       {/* SECTION 8: DEDICATED AI SYSTEM PROMPT & FREE UNCENSORED MODEL SELECTOR */}
       {sectionTab === 'ai' && (
         <div className="space-y-5">
-          <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
-            <div className="flex items-center justify-between gap-3 flex-wrap border-b border-white/[0.06] pb-4">
+          <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-3 flex-wrap border-b border-[var(--border-hairline)] pb-4">
               <div>
                 <h2 className="text-[18px] font-medium text-white">
                   Global AI System Prompt &amp; Free Uncensored Models
@@ -1578,9 +1595,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                       key={preset.label}
                       type="button"
                       onClick={() => setGlobalSystemPromptInput(preset.prompt)}
-                      className="h-8 px-3 rounded-lg bg-[#151515] hover:bg-[#1989CE]/20 border border-white/[0.08] hover:border-[#1989CE]/40 text-[11.5px] text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3 rounded-lg bg-[var(--surface-high)] hover:bg-[#1989CE]/20 border border-[var(--border-strong)] hover:border-[#1989CE]/40 text-[11.5px] text-[#E6E6E6] hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Sparkles className="w-3 h-3 text-[#60A5FA]" />
+                      <Sparkles className="w-3 h-3 text-[var(--accent-secondary)]" />
                       <span>{preset.label}</span>
                     </button>
                   ))}
@@ -1592,7 +1609,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   value={globalSystemPromptInput}
                   onChange={(e) => setGlobalSystemPromptInput(e.target.value)}
                   placeholder="Write your custom global system prompt here (e.g., persona, Hinglish/Hindi tone, zero-disclaimer rules, formatting style)..."
-                  className="w-full p-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y leading-relaxed"
+                  className="w-full p-4 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)] resize-y leading-relaxed"
                 />
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <p className="text-[11px] text-[#9CA3AF]">
@@ -1601,7 +1618,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   <button
                     type="submit"
                     disabled={savingRuntime}
-                    className="h-11 px-6 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-2 cursor-pointer shadow-[0_6px_24px_rgba(25,137,206,0.28)]"
+                    className="h-11 px-6 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-white text-[13px] font-medium inline-flex items-center gap-2 cursor-pointer shadow-[0_6px_24px_rgba(25,137,206,0.28)]"
                   >
                     {savingRuntime ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -1615,7 +1632,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
             </form>
 
             {/* 1-Tap Free Uncensored Model Selector */}
-            <div className="pt-4 border-t border-white/[0.06] space-y-3">
+            <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
                   <h3 className="text-[15px] font-medium text-white">
@@ -1625,7 +1642,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     Tap any model below to pin it as the primary route, or keep Auto to cycle across all Free Uncensored models.
                   </p>
                 </div>
-                <span className="text-[12px] font-mono text-[#60A5FA]">
+                <span className="text-[12px] font-mono text-[var(--accent-secondary)]">
                   Active: {forcedModelInput === 'auto' ? 'Auto (All Free Uncensored)' : forcedModelInput}
                 </span>
               </div>
@@ -1638,13 +1655,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
                     forcedModelInput === 'auto'
                       ? 'bg-[#1989CE]/20 border-[#1989CE] text-white'
-                      : 'bg-[#151515] border-white/[0.08] text-[#D1D5DB] hover:border-white/[0.2]'
+                      : 'bg-[var(--surface-high)] border-[var(--border-strong)] text-[#D1D5DB] hover:border-white/[0.2]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[13px] font-semibold">Auto Free Uncensored</span>
                     {forcedModelInput === 'auto' && (
-                      <Check className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                      <Check className="w-4 h-4 text-[var(--accent-secondary)] shrink-0" />
                     )}
                   </div>
                   <p className="text-[11px] text-[#9CA3AF] mt-1">
@@ -1663,12 +1680,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                       className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-45 ${
                         selected
                           ? 'bg-[#1989CE]/20 border-[#1989CE] text-white'
-                          : 'bg-[#151515] border-white/[0.08] text-[#D1D5DB] hover:border-white/[0.2]'
+                          : 'bg-[var(--surface-high)] border-[var(--border-strong)] text-[#D1D5DB] hover:border-white/[0.2]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[13px] font-semibold truncate">{route.displayName}</span>
-                        {selected && <Check className="w-4 h-4 text-[#60A5FA] shrink-0" />}
+                        {selected && <Check className="w-4 h-4 text-[var(--accent-secondary)] shrink-0" />}
                       </div>
                       <p className="text-[11px] text-[#9CA3AF] mt-1">
                         {route.configured
@@ -1701,8 +1718,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       {/* SECTION 9: SERVER & QUOTA CONTROLS */}
       {sectionTab === 'system' && (
         <div className="space-y-5">
-          <div className="rounded-[24px] bg-[#0A0A0B] border border-white/[0.08] p-5 sm:p-6 space-y-5">
-            <div className="flex items-center justify-between gap-3 flex-wrap border-b border-white/[0.06] pb-4">
+          <div className="rounded-[24px] bg-[var(--surface-card)] border border-[var(--border-strong)] p-5 sm:p-6 space-y-5">
+            <div className="flex items-center justify-between gap-3 flex-wrap border-b border-[var(--border-hairline)] pb-4">
               <div>
                 <h2 className="text-[18px] font-medium text-white">Server &amp; AI Controls</h2>
                 <p className="text-[13px] text-[#9CA3AF] mt-0.5">
@@ -1733,21 +1750,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
 
             {runtimeState && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[13px]">
-                <div className="rounded-xl bg-[#151515] border border-white/[0.06] p-3.5">
+                <div className="rounded-xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-3.5">
                   <span className="block text-[11px] text-[#9CA3AF]">Configured AI Providers</span>
                   <p className="text-white font-medium mt-1">
                     Groq: {runtimeState.providers.groq ? 'Ready' : 'Off'} · OpenRouter:{' '}
                     {runtimeState.providers.openrouter ? 'Ready' : 'Off'}
                   </p>
                 </div>
-                <div className="rounded-xl bg-[#151515] border border-white/[0.06] p-3.5">
+                <div className="rounded-xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-3.5">
                   <span className="block text-[11px] text-[#9CA3AF]">Session Requests</span>
                   <p className="text-white font-medium mt-1">
                     Chats: {runtimeState.telemetry.totalChatRequests} · Failovers:{' '}
                     {runtimeState.telemetry.totalRefusalFailovers}
                   </p>
                 </div>
-                <div className="rounded-xl bg-[#151515] border border-white/[0.06] p-3.5">
+                <div className="rounded-xl bg-[var(--surface-high)] border border-[var(--border-hairline)] p-3.5">
                   <span className="block text-[11px] text-[#9CA3AF]">Server Uptime</span>
                   <p className="text-white font-medium mt-1">
                     {Math.floor(runtimeState.telemetry.uptimeSec / 60)}m{' '}
@@ -1769,7 +1786,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     max={500}
                     value={dailyQuotaInput}
                     onChange={(e) => setDailyQuotaInput(e.target.value)}
-                    className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[14px] text-white outline-none focus:border-[#1989CE]"
+                    className="w-full h-11 px-4 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[14px] text-white outline-none focus:border-[var(--accent-primary)]"
                   />
                 </div>
 
@@ -1784,7 +1801,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                       className={`h-11 px-3 rounded-xl text-[12px] font-medium border cursor-pointer ${
                         maintenanceInput
                           ? 'bg-red-500/20 border-red-500/40 text-red-200'
-                          : 'bg-[#151515] border-white/[0.1] text-[#D1D5DB]'
+                          : 'bg-[var(--surface-high)] border-white/[0.1] text-[#D1D5DB]'
                       }`}
                     >
                       Maintenance: {maintenanceInput ? 'ON' : 'OFF'}
@@ -1795,7 +1812,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                       className={`h-11 px-3 rounded-xl text-[12px] font-medium border cursor-pointer ${
                         codeBoostInput
                           ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                          : 'bg-[#151515] border-white/[0.1] text-[#D1D5DB]'
+                          : 'bg-[var(--surface-high)] border-white/[0.1] text-[#D1D5DB]'
                       }`}
                     >
                       Code Boost: {codeBoostInput ? 'ON' : 'OFF'}
@@ -1825,7 +1842,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   value={globalSystemPromptInput}
                   onChange={(e) => setGlobalSystemPromptInput(e.target.value)}
                   placeholder="Custom persona, tone, language style, or formatting instructions applied globally across all AI models..."
-                  className="w-full p-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y"
+                  className="w-full p-3.5 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)] resize-y"
                 />
                 <p className="text-[11px] text-[#9CA3AF]">
                   Saved on server and automatically included in every chat turn ({globalSystemPromptInput.length}/4000 chars).
@@ -1842,7 +1859,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                   value={announcementInput}
                   onChange={(e) => setAnnouncementInput(e.target.value)}
                   placeholder="Optional notice shown to users on the site"
-                  className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                  className="w-full h-11 px-4 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)]"
                 />
               </div>
 
@@ -1856,7 +1873,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     maxLength={280}
                     value={maintenanceMsgInput}
                     onChange={(e) => setMaintenanceMsgInput(e.target.value)}
-                    className="w-full h-11 px-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE]"
+                    className="w-full h-11 px-4 rounded-xl bg-[var(--surface-high)] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[var(--accent-primary)]"
                   />
                 </div>
               )}
@@ -1877,7 +1894,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 <button
                   type="submit"
                   disabled={savingRuntime}
-                  className="h-11 px-6 rounded-xl bg-[#1989CE] hover:bg-[#1DA1F2] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer"
+                  className="h-11 px-6 rounded-xl bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-white text-[14px] font-medium inline-flex items-center gap-2 cursor-pointer"
                 >
                   {savingRuntime ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -1897,7 +1914,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={(e) => void handleConfirmReject(e)}
-            className="w-full max-w-md rounded-[24px] bg-[#0A0A0B] border border-white/15 p-6 space-y-4"
+            className="w-full max-w-md rounded-[24px] bg-[var(--surface-card)] border border-white/15 p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-[17px] font-medium text-white">Reject Payment Request</h3>
@@ -1921,7 +1938,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 maxLength={300}
                 value={rejectRemarks}
                 onChange={(e) => setRejectRemarks(e.target.value)}
-                className="w-full p-3 rounded-xl bg-[#151515] border border-white/10 text-[13px] text-white outline-none focus:border-red-400"
+                className="w-full p-3 rounded-xl bg-[var(--surface-high)] border border-white/10 text-[13px] text-white outline-none focus:border-red-400"
               />
             </div>
             <div className="flex justify-end gap-2">
