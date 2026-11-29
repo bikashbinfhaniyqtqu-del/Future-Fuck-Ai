@@ -270,6 +270,8 @@ async function startServer() {
       announcement: typeof b.announcement === 'string' ? b.announcement : undefined,
       forcedModel: typeof b.forcedModel === 'string' ? b.forcedModel : undefined,
       codePowerBoost: typeof b.codePowerBoost === 'boolean' ? b.codePowerBoost : undefined,
+      globalSystemPrompt:
+        typeof b.globalSystemPrompt === 'string' ? b.globalSystemPrompt : undefined,
     });
     res.json({ ok: true, config: updated });
   });

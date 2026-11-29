@@ -99,11 +99,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   const [upiId, setUpiId] = useState('');
   const [merchantName, setMerchantName] = useState('');
   const [qrImageData, setQrImageData] = useState('');
+  const [qrUrlDraft, setQrUrlDraft] = useState('');
   const [instructions, setInstructions] = useState('');
   const [paymentsEnabled, setPaymentsEnabled] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsFeedback, setSettingsFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
-  const qrInputRef = useRef<HTMLInputElement>(null);
 
   // Plan editor state
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
@@ -133,6 +133,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
   const [maintenanceMsgInput, setMaintenanceMsgInput] = useState('');
   const [announcementInput, setAnnouncementInput] = useState('');
   const [codeBoostInput, setCodeBoostInput] = useState(true);
+  const [globalSystemPromptInput, setGlobalSystemPromptInput] = useState('');
 
   useEffect(() => {
     if (!authorized) return;
@@ -198,6 +199,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       setMaintenanceMsgInput(data.config.maintenanceMessage);
       setAnnouncementInput(data.config.announcement);
       setCodeBoostInput(data.config.codePowerBoost);
+      setGlobalSystemPromptInput(data.config.globalSystemPrompt || '');
     } catch (err) {
       setRuntimeFeedback({
         type: 'err',
@@ -295,12 +297,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
     try {
       const dataUrl = await compressImageToDataUrl(file, 720, 420_000);
       setQrImageData(dataUrl);
+      setSettingsFeedback({
+        type: 'ok',
+        msg: 'QR image loaded! Click "Save & Publish QR Code" to make it live.',
+      });
     } catch (err) {
       setSettingsFeedback({
         type: 'err',
         msg: err instanceof Error ? err.message : 'Failed to process QR code image.',
       });
     }
+  };
+
+  const handleApplyQrUrl = () => {
+    const clean = qrUrlDraft.trim();
+    if (!clean) return;
+    if (!/^https?:\/\//i.test(clean) && !clean.startsWith('data:image/')) {
+      setSettingsFeedback({
+        type: 'err',
+        msg: 'Enter a valid https:// image URL or base64 data:image/... string.',
+      });
+      return;
+    }
+    setQrImageData(clean);
+    setQrUrlDraft('');
+    setSettingsFeedback({
+      type: 'ok',
+      msg: 'QR URL loaded! Click "Save & Publish QR Code" to publish.',
+    });
   };
 
   const handleSaveSettings = async (e?: React.FormEvent, successMsg?: string) => {
@@ -448,6 +472,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
         maintenanceMessage: maintenanceMsgInput.trim(),
         announcement: announcementInput.trim(),
         codePowerBoost: codeBoostInput,
+        globalSystemPrompt: globalSystemPromptInput.trim(),
       });
       setRuntimeState((prev) => (prev ? { ...prev, config: updated } : prev));
       setRuntimeFeedback({ type: 'ok', msg: 'Server & AI controls updated live.' });
@@ -722,20 +747,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
           <div className="border-b border-white/[0.06] pb-4">
             <h2 className="text-[18px] font-medium text-white">Personal UPI QR Code</h2>
             <p className="text-[13px] text-[#9CA3AF] mt-0.5">
-              Upload or replace your UPI QR image. Saved QR codes publish instantly to the Premium checkout page.
+              Upload your UPI QR screenshot or paste an image link. Saved QR codes appear immediately on the Premium checkout page.
             </p>
           </div>
 
-          <input
-            ref={qrInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(e) => void handleQrUpload(e)}
-            className="hidden"
-          />
-
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-            <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-6 flex flex-col items-center justify-center min-h-[270px]">
+            <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-6 flex flex-col items-center justify-center min-h-[260px]">
               {qrImageData ? (
                 <div className="rounded-xl bg-white p-3 max-w-[230px]">
                   <img
@@ -748,27 +765,50 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                 <div className="text-center space-y-2 text-[#9CA3AF]">
                   <QrCode className="w-12 h-12 text-[#60A5FA] mx-auto" />
                   <p className="text-[14px] text-white font-medium">No QR Code Uploaded</p>
-                  <p className="text-[12px]">Upload a PNG, JPG, or WebP screenshot of your UPI QR.</p>
+                  <p className="text-[12px]">Tap below to pick your PhonePe / GPay / Paytm QR image.</p>
                 </div>
               )}
             </div>
 
             <div className="space-y-4">
               <div className="flex flex-col gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => qrInputRef.current?.click()}
-                  className="h-11 px-5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                <label
+                  htmlFor="admin-qr-file-input"
+                  className="relative h-12 px-5 rounded-xl bg-white/[0.1] hover:bg-white/[0.16] border border-white/15 text-white text-[14px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Upload className="w-4 h-4 text-[#60A5FA]" />
                   <span>{qrImageData ? 'Choose New QR Image' : 'Upload UPI QR Image'}</span>
-                </button>
+                  <input
+                    id="admin-qr-file-input"
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleQrUpload(e)}
+                    className="sr-only"
+                  />
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={qrUrlDraft}
+                    onChange={(e) => setQrUrlDraft(e.target.value)}
+                    placeholder="Or paste QR image URL (https://...)"
+                    className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[12px] text-white placeholder:text-[#6B7280] outline-none focus:border-[#1989CE]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyQrUrl}
+                    className="h-10 px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-[12px] font-medium shrink-0 cursor-pointer"
+                  >
+                    Load
+                  </button>
+                </div>
 
                 {qrImageData && (
                   <button
                     type="button"
                     onClick={() => setQrImageData('')}
-                    className="h-11 px-5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200 text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="h-10 px-5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200 text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                     <span>Remove Current QR</span>
@@ -873,6 +913,45 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
               maxLength={2000}
               className="w-full p-4 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y"
             />
+          </div>
+
+          {/* Quick QR Uploader inside UPI & Checkout tab as well */}
+          <div className="rounded-2xl bg-[#151515] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              {qrImageData ? (
+                <img
+                  src={qrImageData}
+                  alt="UPI QR Thumbnail"
+                  className="w-14 h-14 rounded-xl bg-white p-1 object-contain shrink-0"
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-xl bg-black/40 border border-white/10 flex items-center justify-center shrink-0">
+                  <QrCode className="w-6 h-6 text-[#60A5FA]" />
+                </div>
+              )}
+              <div>
+                <p className="text-[13px] font-medium text-white">
+                  {qrImageData ? 'UPI QR Code Ready' : 'Upload UPI QR Code'}
+                </p>
+                <p className="text-[11px] text-[#9CA3AF]">
+                  Pick your QR image here or in the UPI QR Code tab, then click Save.
+                </p>
+              </div>
+            </div>
+            <label
+              htmlFor="admin-qr-file-input-upi"
+              className="relative h-10 px-4 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-white text-[12px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#60A5FA]" />
+              <span>{qrImageData ? 'Change QR' : 'Upload QR'}</span>
+              <input
+                id="admin-qr-file-input-upi"
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handleQrUpload(e)}
+                className="sr-only"
+              />
+            </label>
           </div>
 
           {settingsFeedback && (
@@ -1344,6 +1423,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     </button>
                   </div>
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[13px] font-medium text-[#E6E6E6]">
+                    Global AI System Prompt (Applies to All Chats)
+                  </label>
+                  {globalSystemPromptInput && (
+                    <button
+                      type="button"
+                      onClick={() => setGlobalSystemPromptInput('')}
+                      className="text-[11px] text-[#9CA3AF] hover:text-white cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={4}
+                  maxLength={4000}
+                  value={globalSystemPromptInput}
+                  onChange={(e) => setGlobalSystemPromptInput(e.target.value)}
+                  placeholder="Custom persona, tone, language style, or formatting instructions applied globally across all AI models..."
+                  className="w-full p-3.5 rounded-xl bg-[#151515] border border-white/[0.1] text-[13px] text-white outline-none focus:border-[#1989CE] resize-y"
+                />
+                <p className="text-[11px] text-[#9CA3AF]">
+                  Saved on server and automatically included in every chat turn ({globalSystemPromptInput.length}/4000 chars).
+                </p>
               </div>
 
               <div className="space-y-1.5">

@@ -683,13 +683,6 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                 <label className="block text-[13px] font-medium text-[#E6E6E6]">
                   Payment Screenshot <span className="text-[#9CA3AF] font-normal">(Optional)</span>
                 </label>
-                <input
-                  ref={screenshotInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => void handleScreenshotPick(e)}
-                  className="hidden"
-                />
 
                 {screenshotData ? (
                   <div className="rounded-2xl bg-[#151515] border border-white/[0.1] p-3 flex items-center justify-between gap-3">
@@ -719,14 +712,21 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => screenshotInputRef.current?.click()}
-                    className="w-full h-12 rounded-2xl border border-dashed border-white/15 hover:border-[#1989CE]/60 bg-[#151515]/50 hover:bg-[#151515] text-[13px] text-[#9CA3AF] hover:text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  <label
+                    htmlFor="upi-receipt-file-input"
+                    className="relative w-full h-12 rounded-2xl border border-dashed border-white/15 hover:border-[#1989CE]/60 bg-[#151515]/50 hover:bg-[#151515] text-[13px] text-[#9CA3AF] hover:text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <ImagePlus className="w-4 h-4 text-[#60A5FA]" />
                     <span>Attach UPI receipt screenshot (optional)</span>
-                  </button>
+                    <input
+                      id="upi-receipt-file-input"
+                      ref={screenshotInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => void handleScreenshotPick(e)}
+                      className="sr-only"
+                    />
+                  </label>
                 )}
               </div>
 

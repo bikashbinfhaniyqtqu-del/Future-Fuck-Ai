@@ -917,6 +917,7 @@ export interface AdminRuntimeStateResponse {
     announcement: string;
     forcedModel: string;
     codePowerBoost: boolean;
+    globalSystemPrompt: string;
     banned: Record<string, { key: string; label: string; reason: string; bannedAt: string }>;
   };
   telemetry: {
@@ -962,6 +963,7 @@ export async function updateAdminRuntimeConfig(patch: {
   announcement?: string;
   forcedModel?: string;
   codePowerBoost?: boolean;
+  globalSystemPrompt?: string;
 }): Promise<AdminRuntimeStateResponse['config']> {
   const res = await apiFetch('/api/admin/config', {
     method: 'POST',

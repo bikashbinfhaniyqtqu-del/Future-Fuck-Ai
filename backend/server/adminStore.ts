@@ -47,6 +47,7 @@ export interface AdminRuntimeConfig {
   announcement: string;
   forcedModel: string;
   codePowerBoost: boolean;
+  globalSystemPrompt: string;
   banned: Record<string, BanRecord>;
 }
 
@@ -67,6 +68,7 @@ const DEFAULT_CONFIG: AdminRuntimeConfig = {
   announcement: '',
   forcedModel: 'auto',
   codePowerBoost: true,
+  globalSystemPrompt: '',
   banned: {},
 };
 
@@ -113,6 +115,10 @@ function loadAdminConfig(): AdminRuntimeConfig {
             : 'auto',
         codePowerBoost:
           typeof parsed.codePowerBoost === 'boolean' ? parsed.codePowerBoost : true,
+        globalSystemPrompt:
+          typeof parsed.globalSystemPrompt === 'string'
+            ? parsed.globalSystemPrompt.trim().slice(0, 4000)
+            : '',
         banned:
           parsed.banned && typeof parsed.banned === 'object' && !Array.isArray(parsed.banned)
             ? parsed.banned
@@ -171,6 +177,9 @@ export function updateAdminConfig(patch: Partial<AdminRuntimeConfig>): AdminRunt
   }
   if (typeof patch.codePowerBoost === 'boolean') {
     adminConfig.codePowerBoost = patch.codePowerBoost;
+  }
+  if (typeof patch.globalSystemPrompt === 'string') {
+    adminConfig.globalSystemPrompt = patch.globalSystemPrompt.trim().slice(0, 4000);
   }
   schedulePersistAdminConfig();
   return adminConfig;
