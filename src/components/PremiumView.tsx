@@ -179,11 +179,9 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
 
   const effectivePlans = useMemo(() => {
     if (plans.length > 0) return plans;
-    // Preview fallback only for UI visibility before Admin seeds Firestore plans
+    // Default time-based plans available out-of-the-box before custom Admin DB edits
     return DEFAULT_PREMIUM_PLANS.map((p) => ({ ...p, updatedAtMs: 0 }));
   }, [plans]);
-
-  const plansExistInDb = plans.length > 0;
 
   useEffect(() => {
     if (effectivePlans.length > 0 && !effectivePlans.some((p) => p.id === selectedPlanId)) {
@@ -256,11 +254,11 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPlan || !plansExistInDb) {
-      setSubmitError('Subscription plans are being initialized by the administrator.');
+    if (!selectedPlan) {
+      setSubmitError('Please select a premium plan above before submitting.');
       return;
     }
-    if (!settings?.paymentsEnabled) {
+    if (settings && settings.paymentsEnabled === false) {
       setSubmitError('Manual UPI payments are currently paused by the administrator.');
       return;
     }
@@ -312,7 +310,7 @@ export const PremiumView: React.FC<PremiumViewProps> = ({
         };
 
   const canAcceptPayments = Boolean(
-    settings?.paymentsEnabled && (settings.qrImageData || settings.upiId) && plansExistInDb
+    settings?.paymentsEnabled !== false && selectedPlan
   );
 
   return (

@@ -1104,13 +1104,23 @@ export async function submitAutoIpPayment(input: {
       payerLabel: input.payerLabel || '',
     }),
   });
-  const data = (await res.json()) as {
+  const rawText = await res.text();
+  let data: {
     ok?: boolean;
     request?: PaymentRequest;
     error?: string;
-  };
+  } = {};
+  try {
+    data = JSON.parse(rawText) as typeof data;
+  } catch {
+    throw new Error(
+      res.ok
+        ? 'Unexpected server response while submitting payment.'
+        : `Server unavailable (${res.status}). Please retry in a few seconds.`
+    );
+  }
   if (!res.ok || !data.ok || !data.request) {
-    throw new Error(data.error || 'Payment submission failed.');
+    throw new Error(data.error || `Payment submission failed (${res.status}).`);
   }
   return data.request;
 }
