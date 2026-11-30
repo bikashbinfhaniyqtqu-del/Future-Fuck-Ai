@@ -1665,7 +1665,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     )}
                   </div>
                   <p className="text-[11px] text-[#9CA3AF] mt-1">
-                    Cycles across all live Free Uncensored OpenRouter models automatically
+                    Prioritizes Groq uncensored routes first, with automatic OpenRouter failover when needed
                   </p>
                 </button>
 
@@ -1691,7 +1691,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                         {route.configured
                           ? route.coolingSec > 0
                             ? `Cooldown (${route.coolingSec}s)`
-                            : 'Free Uncensored · Ready'
+                            : route.publicId.includes('groq') ||
+                                route.publicId === 'future-fuck-flash' ||
+                                route.publicId === 'future-fuck-logic'
+                              ? 'Groq Primary · Ready'
+                              : 'OpenRouter Failover · Ready'
                           : 'Provider key missing'}
                       </p>
                     </button>

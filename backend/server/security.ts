@@ -800,7 +800,7 @@ export function validateChatPayload(body: unknown): { ok: true; data: SanitizedC
   const preferredModel = /^[a-z0-9._-]{1,64}$/.test(rawPreferred) ? rawPreferred : 'auto';
   const responseStyle =
     b.responseStyle === 'balanced' || b.responseStyle === 'creative' ? b.responseStyle : 'direct';
-  const systemPrompt = sanitizeText(b.systemPrompt, 2000);
+  const systemPrompt = sanitizeText(b.systemPrompt, 4000);
 
   let attachment: { mimeType: string; data: string } | null = null;
   if (b.attachment && typeof b.attachment === 'object') {
