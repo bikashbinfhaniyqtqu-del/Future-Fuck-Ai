@@ -994,6 +994,15 @@ export interface AdminRuntimeStateResponse {
     groq: boolean;
     gemini: boolean;
   };
+  telegram?: {
+    configured: boolean;
+    adminIdsCount: number;
+    mode: 'disabled' | 'webhook' | 'polling' | 'error';
+    botUsername: string;
+    webhookUrl: string;
+    lastError: string;
+    lastUpdateAt: string;
+  };
   serverNowMs: number;
 }
 
@@ -1004,6 +1013,22 @@ export async function fetchAdminRuntimeState(): Promise<AdminRuntimeStateRespons
     throw new Error(data.error || 'Failed to load server controls.');
   }
   return data;
+}
+
+export async function reconnectTelegramBot(): Promise<{
+  ok: boolean;
+  telegram: NonNullable<AdminRuntimeStateResponse['telegram']>;
+}> {
+  const res = await apiFetch('/api/admin/telegram/reconnect', { method: 'POST' });
+  const data = (await res.json()) as {
+    ok?: boolean;
+    telegram?: AdminRuntimeStateResponse['telegram'];
+    error?: string;
+  };
+  if (!res.ok || !data.telegram) {
+    throw new Error(data.error || 'Failed to reconnect Telegram bot.');
+  }
+  return { ok: Boolean(data.ok), telegram: data.telegram };
 }
 
 export async function updateAdminRuntimeConfig(patch: {

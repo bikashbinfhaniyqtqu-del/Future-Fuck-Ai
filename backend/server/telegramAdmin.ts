@@ -94,6 +94,30 @@ const TELEGRAM_PROMPT_PRESETS: Record<string, { label: string; prompt: string }>
   },
 };
 
+export interface TelegramBotRuntimeStatus {
+  configured: boolean;
+  adminIdsCount: number;
+  mode: 'disabled' | 'webhook' | 'polling' | 'error';
+  botUsername: string;
+  webhookUrl: string;
+  lastError: string;
+  lastUpdateAt: string;
+}
+
+const botState: TelegramBotRuntimeStatus = {
+  configured: false,
+  adminIdsCount: 0,
+  mode: 'disabled',
+  botUsername: '',
+  webhookUrl: '',
+  lastError: '',
+  lastUpdateAt: '',
+};
+
+function stripQuotes(val: string | undefined): string {
+  return (val || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
+
 function setPendingInput(chatId: number, kind: PendingInputKind) {
   pendingInputByChat.set(chatId, {
     kind,
@@ -114,22 +138,22 @@ function clearPendingInput(chatId: number) {
 }
 
 function getBotToken(): string {
-  return (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  return stripQuotes(process.env.TELEGRAM_BOT_TOKEN);
 }
 
 function getAllowedAdminIds(): Set<string> {
-  const raw = (process.env.TELEGRAM_ADMIN_IDS || '').trim();
+  const raw = stripQuotes(process.env.TELEGRAM_ADMIN_IDS);
   if (!raw) return new Set();
   return new Set(
     raw
-      .split(',')
+      .split(/[\s,;]+/)
       .map((s) => s.trim())
       .filter((s) => /^\d{4,20}$/.test(s))
   );
 }
 
 export function getTelegramWebhookSecret(): string {
-  const explicit = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
+  const explicit = stripQuotes(process.env.TELEGRAM_WEBHOOK_SECRET);
   if (explicit) return explicit.slice(0, 256);
   const token = getBotToken();
   if (!token) return '';
@@ -144,6 +168,14 @@ export function isTelegramConfigured(): boolean {
   return Boolean(getBotToken());
 }
 
+export function getTelegramStatusSnapshot(): TelegramBotRuntimeStatus {
+  return {
+    ...botState,
+    configured: isTelegramConfigured(),
+    adminIdsCount: getAllowedAdminIds().size,
+  };
+}
+
 function isAuthorizedAdmin(from?: TelegramUser, chat?: TelegramChat): boolean {
   if (!from || !chat || chat.type !== 'private') return false;
   const admins = getAllowedAdminIds();
@@ -156,6 +188,14 @@ function escapeHtml(text: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+function stripHtmlTags(text: string): string {
+  return text
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
 }
 
 export async function notifyAdminsSecurityAlert(title: string, details: string): Promise<void> {
@@ -200,17 +240,30 @@ async function callTelegramApi(
   method: string,
   payload: Record<string, unknown>,
   signal?: AbortSignal
-): Promise<{ ok: boolean; result?: unknown; description?: string }> {
+): Promise<{ ok: boolean; result?: unknown; description?: string; error_code?: number }> {
   const token = getBotToken();
   if (!token) return { ok: false, description: 'Bot token missing' };
 
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal: signal ?? AbortSignal.timeout(30_000),
-  });
-  return (await res.json()) as { ok: boolean; result?: unknown; description?: string };
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: signal ?? AbortSignal.timeout(25_000),
+    });
+    const json = (await res.json()) as {
+      ok: boolean;
+      result?: unknown;
+      description?: string;
+      error_code?: number;
+    };
+    return json;
+  } catch (err) {
+    return {
+      ok: false,
+      description: err instanceof Error ? err.message : 'Telegram network error',
+    };
+  }
 }
 
 async function downloadTelegramFileAsDataUrl(
@@ -240,7 +293,6 @@ async function downloadTelegramFileAsDataUrl(
   }
 
   const buf = Buffer.from(await fileRes.arrayBuffer());
-  // Base64 expands by ~33%; keep final data URL safely within 500,000 chars
   if (buf.byteLength > 340_000) {
     return {
       ok: false,
@@ -274,7 +326,7 @@ function buildMainDashboard() {
     `<b>Status:</b> ${cfg.maintenanceMode ? '🛠 Maintenance ON' : '🟢 Live &amp; Healthy'}`,
     `<b>Uptime:</b> <code>${formatDuration(stats.uptimeSec)}</code>`,
     `<b>Active Streams:</b> <code>${sec.globalActiveStreams}/${sec.maxGlobalStreams}</code>`,
-    `<b>Active Routes:</b> <code>${routesCount}</code> (${cfg.uncensoredOnlyMode !== false ? 'Uncensored Only' : 'All Pool'})`,
+    `<b>Active Routes:</b> <code>${routesCount}</code> (${cfg.uncensoredOnlyMode !== false ? 'Groq + OpenRouter Uncensored' : 'All Pool'})`,
     `<b>Daily Quota:</b> <code>${cfg.dailyQuotaLimit} Q&amp;A / day</code>`,
     `<b>Default Route:</b> <code>${escapeHtml(cfg.forcedModel)}</code>`,
     `<b>System Prompt:</b> ${cfg.globalSystemPrompt ? `✅ Custom (${cfg.globalSystemPrompt.length} chars)` : '⚡ Default Uncensored'}`,
@@ -329,7 +381,7 @@ function buildQrMenu() {
     ? '❌ Not Set'
     : pay.qrImageData.startsWith('data:image/')
       ? '✅ Uploaded (Live Photo)'
-      : `✅ URL Linked`;
+      : '✅ URL Linked';
 
   return {
     text: [
@@ -380,7 +432,7 @@ function buildSystemPromptMenu() {
     text: [
       '<b>Global AI System Prompt &amp; Uncensored Mode</b>',
       '',
-      `<b>Uncensored-Only Pool:</b> ${cfg.uncensoredOnlyMode !== false ? '🔓 ON (100% Free Uncensored)' : 'Standard Pool'}`,
+      `<b>Uncensored Pool:</b> ${cfg.uncensoredOnlyMode !== false ? '🔓 ON (Groq Primary + OpenRouter Failover)' : 'Standard Pool'}`,
       `<b>Current Custom Prompt:</b>`,
       `<code>${preview}</code>`,
       '',
@@ -401,8 +453,8 @@ function buildSystemPromptMenu() {
           {
             text:
               cfg.uncensoredOnlyMode !== false
-                ? '🔓 Uncensored-Only: ON'
-                : '🌐 Uncensored-Only: OFF',
+                ? '🔓 Uncensored Pool: ON'
+                : '🌐 Uncensored Pool: OFF',
             callback_data: 'adm:toggle_uncensored',
           },
           { text: '🗑 Clear Prompt', callback_data: 'adm:clear_sys_prompt' },
@@ -450,7 +502,7 @@ function buildRouteMenu() {
   const rows: Array<Array<{ text: string; callback_data: string }>> = [
     [
       {
-        text: `${cfg.forcedModel === 'auto' ? '✅ ' : ''}Auto Uncensored Router`,
+        text: `${cfg.forcedModel === 'auto' ? '✅ ' : ''}Auto (Groq + OpenRouter)`,
         callback_data: 'adm:set_route:auto',
       },
     ],
@@ -470,7 +522,7 @@ function buildRouteMenu() {
       '<b>Default Route Override</b>',
       '',
       `Currently pinned: <code>${escapeHtml(cfg.forcedModel)}</code>`,
-      'Choose a model to prioritize globally or keep Auto Uncensored routing active.',
+      'Choose a model to prioritize globally or keep Auto routing (Groq Primary + OpenRouter Failover).',
     ].join('\n'),
     reply_markup: { inline_keyboard: rows },
   };
@@ -608,13 +660,30 @@ async function sendAdminMessage(
   chatId: number,
   view: { text: string; reply_markup?: unknown }
 ) {
-  await callTelegramApi('sendMessage', {
+  const safeText = view.text.slice(0, 4000);
+  const res = await callTelegramApi('sendMessage', {
     chat_id: chatId,
-    text: view.text,
+    text: safeText,
     parse_mode: 'HTML',
     disable_web_page_preview: true,
     ...(view.reply_markup ? { reply_markup: view.reply_markup } : {}),
   });
+
+  if (!res.ok) {
+    const desc = String(res.description || 'sendMessage failed');
+    botState.lastError = desc;
+    console.warn('[telegramAdmin] sendMessage error:', desc);
+
+    // Retry as plain text if HTML entity parsing failed
+    if (desc.toLowerCase().includes('parse entities')) {
+      await callTelegramApi('sendMessage', {
+        chat_id: chatId,
+        text: stripHtmlTags(safeText).slice(0, 4000),
+        disable_web_page_preview: true,
+        ...(view.reply_markup ? { reply_markup: view.reply_markup } : {}),
+      });
+    }
+  }
 }
 
 async function editAdminMessage(
@@ -622,15 +691,20 @@ async function editAdminMessage(
   messageId: number,
   view: { text: string; reply_markup?: unknown }
 ) {
+  const safeText = view.text.slice(0, 4000);
   const res = await callTelegramApi('editMessageText', {
     chat_id: chatId,
     message_id: messageId,
-    text: view.text,
+    text: safeText,
     parse_mode: 'HTML',
     disable_web_page_preview: true,
     ...(view.reply_markup ? { reply_markup: view.reply_markup } : {}),
   });
   if (!res.ok && !String(res.description || '').includes('message is not modified')) {
+    const desc = String(res.description || '');
+    if (desc && !desc.includes('message to edit not found') && !desc.includes("message can't be edited")) {
+      botState.lastError = desc;
+    }
     await sendAdminMessage(chatId, view);
   }
 }
@@ -646,7 +720,6 @@ async function handleIncomingPhotoOrImageDoc(chatId: number, msg: TelegramMessag
     pending && pending.kind === 'qr_photo' && Date.now() <= pending.expiresAtMs
   );
 
-  // Allow upload if waiting in QR flow, OR caption uses /setqr / qr, OR default when admin sends QR photo directly
   if (!isWaitingForQr && caption && !caption.includes('qr') && !caption.startsWith('/setqr')) {
     return false;
   }
@@ -655,7 +728,6 @@ async function handleIncomingPhotoOrImageDoc(chatId: number, msg: TelegramMessag
 
   let targetFileId = '';
   if (hasPhoto && msg.photo) {
-    // Pick highest resolution under 340KB (Telegram photo sizes are sorted smallest -> largest)
     const underLimit = [...msg.photo]
       .reverse()
       .find((p) => !p.file_size || p.file_size <= 340_000);
@@ -689,7 +761,6 @@ async function handleIncomingPhotoOrImageDoc(chatId: number, msg: TelegramMessag
 async function handlePendingTextInput(chatId: number, rawText: string): Promise<boolean> {
   const trimmed = rawText.trim();
   if (!trimmed || trimmed.startsWith('/')) {
-    // Slash commands cancel any pending prompt input and run normally
     clearPendingInput(chatId);
     return false;
   }
@@ -736,7 +807,7 @@ async function handlePendingTextInput(chatId: number, rawText: string): Promise<
     updateAdminConfig({ globalSystemPrompt: trimmed });
     recordTelemetryEvent('ADMIN_SYS_PROMPT', `Updated via Telegram (${trimmed.length} chars)`);
     await sendAdminMessage(chatId, {
-      text: `✅ <b>Global System Prompt Updated (${Math.min(trimmed.length, 4000)} chars)!</b>\n\nAll AI models on the website are now using this instruction.`,
+      text: `✅ <b>Global System Prompt Updated (${Math.min(trimmed.length, 4000)} chars)!</b>\n\nAll AI models on the website are now strictly following this instruction.`,
       reply_markup: buildSystemPromptMenu().reply_markup,
     });
     return true;
@@ -991,7 +1062,7 @@ async function handleAdminCommand(chatId: number, rawText: string) {
     }
     default: {
       await sendAdminMessage(chatId, {
-        text: 'Unknown command. Tap below or send <code>/help</code>.',
+        text: 'Tap below to open the Admin Dashboard or view <code>/help</code>.',
         reply_markup: buildMainDashboard().reply_markup,
       });
     }
@@ -1003,7 +1074,7 @@ async function handleCallbackQuery(query: TelegramCallbackQuery) {
   if (!isAuthorizedAdmin(query.from, msg?.chat)) {
     await callTelegramApi('answerCallbackQuery', {
       callback_query_id: query.id,
-      text: 'Unauthorized.',
+      text: `Unauthorized (ID: ${query.from.id}).`,
       show_alert: true,
     }).catch(() => {});
     return;
@@ -1014,219 +1085,228 @@ async function handleCallbackQuery(query: TelegramCallbackQuery) {
   const data = query.data || '';
   let toast = '';
 
-  if (data === 'adm:home') {
-    clearPendingInput(chatId);
-    await editAdminMessage(chatId, messageId, buildMainDashboard());
-  } else if (data === 'adm:qr_menu') {
-    clearPendingInput(chatId);
-    await editAdminMessage(chatId, messageId, buildQrMenu());
-  } else if (data === 'adm:wait_qr_photo') {
-    setPendingInput(chatId, 'qr_photo');
-    toast = 'Send QR photo now';
-    await editAdminMessage(chatId, messageId, {
-      text: [
-        '<b>📷 Send Your UPI QR Code Photo Now</b>',
-        '',
-        'Simply send or forward the <b>QR Code image</b> in this chat (or paste an <code>https://</code> image link).',
-        'It will go live on the Premium Checkout page automatically.',
-      ].join('\n'),
-      reply_markup: {
-        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
-      },
-    });
-  } else if (data === 'adm:wait_upi') {
-    setPendingInput(chatId, 'upi_id');
-    toast = 'Send UPI ID now';
-    await editAdminMessage(chatId, messageId, {
-      text: [
-        '<b>💳 Send Your UPI ID Now</b>',
-        '',
-        'Type and send your UPI ID in this chat (e.g., <code>yourname@okaxis</code> or <code>9876543210@paytm</code>).',
-      ].join('\n'),
-      reply_markup: {
-        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
-      },
-    });
-  } else if (data === 'adm:wait_merchant') {
-    setPendingInput(chatId, 'merchant_name');
-    toast = 'Send Payee Name now';
-    await editAdminMessage(chatId, messageId, {
-      text: [
-        '<b>🏷 Send Payee / Merchant Name</b>',
-        '',
-        'Type and send the Payee Name shown under the QR code.',
-      ].join('\n'),
-      reply_markup: {
-        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
-      },
-    });
-  } else if (data === 'adm:toggle_pay') {
-    const next = !getStoredPaymentSettings().paymentsEnabled;
-    updateStoredPaymentSettings('telegram-admin', { paymentsEnabled: next });
-    toast = next ? 'UPI Payments enabled' : 'UPI Payments paused';
-    await editAdminMessage(chatId, messageId, buildQrMenu());
-  } else if (data === 'adm:clear_qr') {
-    updateStoredPaymentSettings('telegram-admin', { qrImageData: '' });
-    toast = 'QR Code cleared';
-    await editAdminMessage(chatId, messageId, buildQrMenu());
-  } else if (data === 'adm:preview_qr') {
-    const qr = getStoredPaymentSettings().qrImageData;
-    if (!qr) {
-      toast = 'No QR set yet';
-    } else if (/^https?:\/\//i.test(qr)) {
-      await callTelegramApi('sendPhoto', {
-        chat_id: chatId,
-        photo: qr,
-        caption: 'Current Live UPI QR Code',
-      }).catch(() => {});
-      toast = 'QR preview sent';
-    } else if (qr.startsWith('data:image/')) {
-      const base64Part = qr.split(',')[1] || '';
-      const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);base64,/.exec(qr);
-      const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
-      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-      const form = new FormData();
-      form.append('chat_id', String(chatId));
-      form.append('caption', 'Current Live UPI QR Code');
-      form.append(
-        'photo',
-        new Blob([Buffer.from(base64Part, 'base64')], { type: mime }),
-        `qr-code.${ext}`
-      );
-      await fetch(`https://api.telegram.org/bot${getBotToken()}/sendPhoto`, {
-        method: 'POST',
-        body: form,
-      }).catch(() => {});
-      toast = 'QR preview sent';
-    }
-  } else if (data === 'adm:prompt_menu') {
-    clearPendingInput(chatId);
-    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
-  } else if (data === 'adm:wait_sys_prompt') {
-    setPendingInput(chatId, 'system_prompt');
-    toast = 'Send custom system prompt';
-    await editAdminMessage(chatId, messageId, {
-      text: [
-        '<b>✏️ Send Your Global System Prompt Now</b>',
-        '',
-        'Write and send your custom System Prompt message (up to 4000 characters).',
-        'It will be injected automatically across every AI conversation.',
-      ].join('\n'),
-      reply_markup: {
-        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:prompt_menu' }]],
-      },
-    });
-  } else if (data.startsWith('adm:preset_prompt:')) {
-    const key = data.slice('adm:preset_prompt:'.length);
-    const preset = TELEGRAM_PROMPT_PRESETS[key];
-    if (preset) {
-      updateAdminConfig({ globalSystemPrompt: preset.prompt });
-      recordTelemetryEvent('ADMIN_SYS_PROMPT', `Applied preset: ${preset.label}`);
-      toast = `Applied "${preset.label}" prompt`;
-    }
-    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
-  } else if (data === 'adm:toggle_uncensored') {
-    const next = !(getAdminConfig().uncensoredOnlyMode !== false);
-    updateAdminConfig({ uncensoredOnlyMode: next });
-    recordTelemetryEvent('ADMIN_UNCENSORED_MODE', next ? 'Uncensored-Only ON' : 'All Pool');
-    toast = next ? 'Uncensored-Only Pool ON' : 'All Pool enabled';
-    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
-  } else if (data === 'adm:clear_sys_prompt') {
-    updateAdminConfig({ globalSystemPrompt: '' });
-    recordTelemetryEvent('ADMIN_SYS_PROMPT', 'Cleared global system prompt');
-    toast = 'Custom prompt cleared';
-    await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
-  } else if (data === 'adm:wait_announce') {
-    setPendingInput(chatId, 'announcement');
-    toast = 'Send banner text';
-    await editAdminMessage(chatId, messageId, {
-      text: '<b>📢 Send Banner Text</b>\n\nSend the announcement message to display at the top of the website.',
-      reply_markup: {
-        inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:announce_menu' }]],
-      },
-    });
-  } else if (data === 'adm:toggle_maint') {
-    const next = !getAdminConfig().maintenanceMode;
-    updateAdminConfig({ maintenanceMode: next });
-    recordTelemetryEvent('ADMIN_MAINT', next ? 'Maintenance ON' : 'Maintenance OFF');
-    toast = next ? 'Maintenance mode enabled' : 'Site is live';
-    await editAdminMessage(chatId, messageId, buildMainDashboard());
-  } else if (data === 'adm:toggle_boost') {
-    const next = !getAdminConfig().codePowerBoost;
-    updateAdminConfig({ codePowerBoost: next });
-    recordTelemetryEvent('ADMIN_BOOST', next ? 'Code/Prompt Boost ON' : 'Boost OFF');
-    toast = next ? 'Code & Prompt Boost enabled' : 'Code & Prompt Boost set to standard';
-    await editAdminMessage(chatId, messageId, buildMainDashboard());
-  } else if (data === 'adm:quota_menu') {
-    await editAdminMessage(chatId, messageId, buildQuotaMenu());
-  } else if (data.startsWith('adm:set_q:')) {
-    const val = Number(data.slice('adm:set_q:'.length));
-    if (Number.isInteger(val) && val >= 0 && val <= 500) {
-      updateAdminConfig({ dailyQuotaLimit: val });
-      recordTelemetryEvent('ADMIN_QUOTA', `Daily limit set to ${val}`);
-      toast = `Daily quota set to ${val}/day`;
-    }
-    await editAdminMessage(chatId, messageId, buildQuotaMenu());
-  } else if (data === 'adm:reset_q_confirm') {
-    await editAdminMessage(chatId, messageId, {
-      text: '⚠️ <b>Confirm Reset</b>\n\nReset all users’ daily Q&amp;A counts for today?',
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: '✅ Yes, Reset Now', callback_data: 'adm:reset_q_exec' },
-            { text: '❌ Cancel', callback_data: 'adm:quota_menu' },
+  try {
+    if (data === 'adm:home') {
+      clearPendingInput(chatId);
+      await editAdminMessage(chatId, messageId, buildMainDashboard());
+    } else if (data === 'adm:qr_menu') {
+      clearPendingInput(chatId);
+      await editAdminMessage(chatId, messageId, buildQrMenu());
+    } else if (data === 'adm:wait_qr_photo') {
+      setPendingInput(chatId, 'qr_photo');
+      toast = 'Send QR photo now';
+      await editAdminMessage(chatId, messageId, {
+        text: [
+          '<b>📷 Send Your UPI QR Code Photo Now</b>',
+          '',
+          'Simply send or forward the <b>QR Code image</b> in this chat (or paste an <code>https://</code> image link).',
+          'It will go live on the Premium Checkout page automatically.',
+        ].join('\n'),
+        reply_markup: {
+          inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
+        },
+      });
+    } else if (data === 'adm:wait_upi') {
+      setPendingInput(chatId, 'upi_id');
+      toast = 'Send UPI ID now';
+      await editAdminMessage(chatId, messageId, {
+        text: [
+          '<b>💳 Send Your UPI ID Now</b>',
+          '',
+          'Type and send your UPI ID in this chat (e.g., <code>yourname@okaxis</code> or <code>9876543210@paytm</code>).',
+        ].join('\n'),
+        reply_markup: {
+          inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
+        },
+      });
+    } else if (data === 'adm:wait_merchant') {
+      setPendingInput(chatId, 'merchant_name');
+      toast = 'Send Payee Name now';
+      await editAdminMessage(chatId, messageId, {
+        text: [
+          '<b>🏷 Send Payee / Merchant Name</b>',
+          '',
+          'Type and send the Payee Name shown under the QR code.',
+        ].join('\n'),
+        reply_markup: {
+          inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:qr_menu' }]],
+        },
+      });
+    } else if (data === 'adm:toggle_pay') {
+      const next = !getStoredPaymentSettings().paymentsEnabled;
+      updateStoredPaymentSettings('telegram-admin', { paymentsEnabled: next });
+      toast = next ? 'UPI Payments enabled' : 'UPI Payments paused';
+      await editAdminMessage(chatId, messageId, buildQrMenu());
+    } else if (data === 'adm:clear_qr') {
+      updateStoredPaymentSettings('telegram-admin', { qrImageData: '' });
+      toast = 'QR Code cleared';
+      await editAdminMessage(chatId, messageId, buildQrMenu());
+    } else if (data === 'adm:preview_qr') {
+      const qr = getStoredPaymentSettings().qrImageData;
+      if (!qr) {
+        toast = 'No QR set yet';
+      } else if (/^https?:\/\//i.test(qr)) {
+        await callTelegramApi('sendPhoto', {
+          chat_id: chatId,
+          photo: qr,
+          caption: 'Current Live UPI QR Code',
+        });
+        toast = 'QR preview sent';
+      } else if (qr.startsWith('data:image/')) {
+        const base64Part = qr.split(',')[1] || '';
+        const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);base64,/.exec(qr);
+        const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+        const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+        const form = new FormData();
+        form.append('chat_id', String(chatId));
+        form.append('caption', 'Current Live UPI QR Code');
+        form.append(
+          'photo',
+          new Blob([Buffer.from(base64Part, 'base64')], { type: mime }),
+          `qr-code.${ext}`
+        );
+        await fetch(`https://api.telegram.org/bot${getBotToken()}/sendPhoto`, {
+          method: 'POST',
+          body: form,
+        });
+        toast = 'QR preview sent';
+      }
+    } else if (data === 'adm:prompt_menu') {
+      clearPendingInput(chatId);
+      await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+    } else if (data === 'adm:wait_sys_prompt') {
+      setPendingInput(chatId, 'system_prompt');
+      toast = 'Send custom system prompt';
+      await editAdminMessage(chatId, messageId, {
+        text: [
+          '<b>✏️ Send Your Global System Prompt Now</b>',
+          '',
+          'Write and send your custom System Prompt message (up to 4000 characters).',
+          'It will be strictly injected across every AI conversation.',
+        ].join('\n'),
+        reply_markup: {
+          inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:prompt_menu' }]],
+        },
+      });
+    } else if (data.startsWith('adm:preset_prompt:')) {
+      const key = data.slice('adm:preset_prompt:'.length);
+      const preset = TELEGRAM_PROMPT_PRESETS[key];
+      if (preset) {
+        updateAdminConfig({ globalSystemPrompt: preset.prompt });
+        recordTelemetryEvent('ADMIN_SYS_PROMPT', `Applied preset: ${preset.label}`);
+        toast = `Applied "${preset.label}" prompt`;
+      }
+      await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+    } else if (data === 'adm:toggle_uncensored') {
+      const next = !(getAdminConfig().uncensoredOnlyMode !== false);
+      updateAdminConfig({ uncensoredOnlyMode: next });
+      recordTelemetryEvent('ADMIN_UNCENSORED_MODE', next ? 'Uncensored Pool ON' : 'All Pool');
+      toast = next ? 'Uncensored Pool ON' : 'All Pool enabled';
+      await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+    } else if (data === 'adm:clear_sys_prompt') {
+      updateAdminConfig({ globalSystemPrompt: '' });
+      recordTelemetryEvent('ADMIN_SYS_PROMPT', 'Cleared global system prompt');
+      toast = 'Custom prompt cleared';
+      await editAdminMessage(chatId, messageId, buildSystemPromptMenu());
+    } else if (data === 'adm:wait_announce') {
+      setPendingInput(chatId, 'announcement');
+      toast = 'Send banner text';
+      await editAdminMessage(chatId, messageId, {
+        text: '<b>📢 Send Banner Text</b>\n\nSend the announcement message to display at the top of the website.',
+        reply_markup: {
+          inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:announce_menu' }]],
+        },
+      });
+    } else if (data === 'adm:toggle_maint') {
+      const next = !getAdminConfig().maintenanceMode;
+      updateAdminConfig({ maintenanceMode: next });
+      recordTelemetryEvent('ADMIN_MAINT', next ? 'Maintenance ON' : 'Maintenance OFF');
+      toast = next ? 'Maintenance mode enabled' : 'Site is live';
+      await editAdminMessage(chatId, messageId, buildMainDashboard());
+    } else if (data === 'adm:toggle_boost') {
+      const next = !getAdminConfig().codePowerBoost;
+      updateAdminConfig({ codePowerBoost: next });
+      recordTelemetryEvent('ADMIN_BOOST', next ? 'Code/Prompt Boost ON' : 'Boost OFF');
+      toast = next ? 'Code & Prompt Boost enabled' : 'Code & Prompt Boost set to standard';
+      await editAdminMessage(chatId, messageId, buildMainDashboard());
+    } else if (data === 'adm:quota_menu') {
+      await editAdminMessage(chatId, messageId, buildQuotaMenu());
+    } else if (data.startsWith('adm:set_q:')) {
+      const val = Number(data.slice('adm:set_q:'.length));
+      if (Number.isInteger(val) && val >= 0 && val <= 500) {
+        updateAdminConfig({ dailyQuotaLimit: val });
+        recordTelemetryEvent('ADMIN_QUOTA', `Daily limit set to ${val}`);
+        toast = `Daily quota set to ${val}/day`;
+      }
+      await editAdminMessage(chatId, messageId, buildQuotaMenu());
+    } else if (data === 'adm:reset_q_confirm') {
+      await editAdminMessage(chatId, messageId, {
+        text: '⚠️ <b>Confirm Reset</b>\n\nReset all users’ daily Q&amp;A counts for today?',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Yes, Reset Now', callback_data: 'adm:reset_q_exec' },
+              { text: '❌ Cancel', callback_data: 'adm:quota_menu' },
+            ],
           ],
-        ],
-      },
-    });
-  } else if (data === 'adm:reset_q_exec') {
-    const cleared = resetAllDailyQuotas();
-    toast = `Reset ${cleared} daily counters`;
-    await editAdminMessage(chatId, messageId, buildQuotaMenu());
-  } else if (data === 'adm:route_menu') {
-    await editAdminMessage(chatId, messageId, buildRouteMenu());
-  } else if (data.startsWith('adm:set_route:')) {
-    const routeId = data.slice('adm:set_route:'.length);
-    const valid = new Set(['auto', ...getPublicModels().map((m) => m.id)]);
-    if (valid.has(routeId)) {
-      updateAdminConfig({ forcedModel: routeId });
-      recordTelemetryEvent('ADMIN_ROUTE', `Pinned global route: ${routeId}`);
-      toast = `Default route: ${routeId}`;
+        },
+      });
+    } else if (data === 'adm:reset_q_exec') {
+      const cleared = resetAllDailyQuotas();
+      toast = `Reset ${cleared} daily counters`;
+      await editAdminMessage(chatId, messageId, buildQuotaMenu());
+    } else if (data === 'adm:route_menu') {
+      await editAdminMessage(chatId, messageId, buildRouteMenu());
+    } else if (data.startsWith('adm:set_route:')) {
+      const routeId = data.slice('adm:set_route:'.length);
+      const valid = new Set(['auto', ...getPublicModels().map((m) => m.id)]);
+      if (valid.has(routeId)) {
+        updateAdminConfig({ forcedModel: routeId });
+        recordTelemetryEvent('ADMIN_ROUTE', `Pinned global route: ${routeId}`);
+        toast = `Default route: ${routeId}`;
+      }
+      await editAdminMessage(chatId, messageId, buildRouteMenu());
+    } else if (data === 'adm:pool') {
+      await editAdminMessage(chatId, messageId, buildPoolView());
+    } else if (data === 'adm:clear_cd') {
+      const cleared = clearAllRouteCooldowns();
+      toast = `Cleared ${cleared} cooldown(s)`;
+      await editAdminMessage(chatId, messageId, buildPoolView());
+    } else if (data === 'adm:announce_menu') {
+      clearPendingInput(chatId);
+      await editAdminMessage(chatId, messageId, buildAnnounceMenu());
+    } else if (data === 'adm:clear_announce') {
+      updateAdminConfig({ announcement: '' });
+      recordTelemetryEvent('ADMIN_BANNER', 'Cleared site announcement');
+      toast = 'Banner cleared';
+      await editAdminMessage(chatId, messageId, buildAnnounceMenu());
+    } else if (data === 'adm:bans') {
+      await editAdminMessage(chatId, messageId, buildBansView());
+    } else if (data === 'adm:clear_bans') {
+      const cleared = clearAllBans();
+      toast = `Cleared ${cleared} ban(s)`;
+      await editAdminMessage(chatId, messageId, buildBansView());
+    } else if (data === 'adm:logs') {
+      await editAdminMessage(chatId, messageId, buildLogsView());
+    } else if (data === 'adm:help') {
+      await editAdminMessage(chatId, messageId, buildHelpView());
     }
-    await editAdminMessage(chatId, messageId, buildRouteMenu());
-  } else if (data === 'adm:pool') {
-    await editAdminMessage(chatId, messageId, buildPoolView());
-  } else if (data === 'adm:clear_cd') {
-    const cleared = clearAllRouteCooldowns();
-    toast = `Cleared ${cleared} cooldown(s)`;
-    await editAdminMessage(chatId, messageId, buildPoolView());
-  } else if (data === 'adm:announce_menu') {
-    clearPendingInput(chatId);
-    await editAdminMessage(chatId, messageId, buildAnnounceMenu());
-  } else if (data === 'adm:clear_announce') {
-    updateAdminConfig({ announcement: '' });
-    recordTelemetryEvent('ADMIN_BANNER', 'Cleared site announcement');
-    toast = 'Banner cleared';
-    await editAdminMessage(chatId, messageId, buildAnnounceMenu());
-  } else if (data === 'adm:bans') {
-    await editAdminMessage(chatId, messageId, buildBansView());
-  } else if (data === 'adm:clear_bans') {
-    const cleared = clearAllBans();
-    toast = `Cleared ${cleared} ban(s)`;
-    await editAdminMessage(chatId, messageId, buildBansView());
-  } else if (data === 'adm:logs') {
-    await editAdminMessage(chatId, messageId, buildLogsView());
-  } else if (data === 'adm:help') {
-    await editAdminMessage(chatId, messageId, buildHelpView());
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Action failed';
+    botState.lastError = errMsg;
+    toast = 'Error updating panel';
+    console.error('[telegramAdmin] Callback error:', errMsg);
+  } finally {
+    await callTelegramApi('answerCallbackQuery', {
+      callback_query_id: query.id,
+      ...(toast ? { text: toast } : {}),
+    }).catch(() => {});
   }
-
-  await callTelegramApi('answerCallbackQuery', {
-    callback_query_id: query.id,
-    ...(toast ? { text: toast } : {}),
-  }).catch(() => {});
 }
 
 async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
+  botState.lastUpdateAt = new Date().toISOString();
+
   if (update.callback_query) {
     await handleCallbackQuery(update.callback_query);
     return;
@@ -1237,26 +1317,28 @@ async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
 
   if (!isAuthorizedAdmin(msg.from, msg.chat)) {
     if (msg.chat.type === 'private') {
+      const admins = getAllowedAdminIds();
       recordTelemetryEvent(
         'TG_UNAUTHORIZED',
         `Rejected Telegram user id ${msg.from?.id ?? 'unknown'}`
       );
       await callTelegramApi('sendMessage', {
         chat_id: msg.chat.id,
-        text: 'Access denied. Your Telegram user ID is not listed in TELEGRAM_ADMIN_IDS.',
+        text:
+          admins.size === 0
+            ? `⚠️ Access denied: TELEGRAM_ADMIN_IDS is empty on the server.\n\nYour numeric Telegram User ID is: ${msg.from?.id ?? 'unknown'}\nAdd this ID to TELEGRAM_ADMIN_IDS in Render Environment and redeploy.`
+            : `⛔ Access denied.\n\nYour Telegram User ID: ${msg.from?.id ?? 'unknown'}\nThis ID is not listed in TELEGRAM_ADMIN_IDS.`,
       }).catch(() => {});
     }
     return;
   }
 
-  // Handle incoming QR photo or image document first
   if (await handleIncomingPhotoOrImageDoc(msg.chat.id, msg)) {
     return;
   }
 
   if (typeof msg.text !== 'string') return;
 
-  // Handle pending interactive input (e.g., UPI ID, System Prompt, Banner, QR URL)
   if (await handlePendingTextInput(msg.chat.id, msg.text)) {
     return;
   }
@@ -1280,6 +1362,7 @@ export async function handleTelegramWebhookRequest(req: Request, res: Response):
     expectedBuf.length !== providedBuf.length ||
     !crypto.timingSafeEqual(expectedBuf, providedBuf)
   ) {
+    botState.lastError = 'Webhook secret mismatch (403). Click Reconnect Telegram Bot in Admin Panel.';
     recordTelemetryEvent('TG_WEBHOOK_FORBIDDEN', 'Invalid webhook secret token');
     res.status(403).json({ error: 'Forbidden.' });
     return;
@@ -1293,20 +1376,53 @@ export async function handleTelegramWebhookRequest(req: Request, res: Response):
 
   res.status(200).json({ ok: true });
   void processTelegramUpdate(update).catch((err) => {
+    botState.lastError = err instanceof Error ? err.message : String(err);
     console.error('Telegram webhook processing error:', err);
   });
 }
 
 let pollingController: AbortController | null = null;
 
-export async function startTelegramAdminBot(): Promise<void> {
+function resolveWebhookBaseUrl(): string {
+  const raw =
+    stripQuotes(process.env.TELEGRAM_WEBHOOK_URL) ||
+    stripQuotes(process.env.RENDER_EXTERNAL_URL) ||
+    '';
+  if (!raw) return '';
+  return raw
+    .replace(/\/+$/, '')
+    .replace(/\/api\/telegram\/webhook$/i, '');
+}
+
+export async function startTelegramAdminBot(): Promise<TelegramBotRuntimeStatus> {
+  stopTelegramAdminBot();
+
   const token = getBotToken();
+  const admins = getAllowedAdminIds();
+  botState.configured = Boolean(token);
+  botState.adminIdsCount = admins.size;
+  botState.lastError = '';
+  botState.webhookUrl = '';
+
   if (!token) {
-    return;
+    botState.mode = 'disabled';
+    botState.botUsername = '';
+    return getTelegramStatusSnapshot();
   }
 
-  const admins = getAllowedAdminIds();
+  // Verify bot token via getMe first so invalid tokens surface immediately
+  const me = await callTelegramApi('getMe', {});
+  if (!me.ok || !me.result || typeof me.result !== 'object') {
+    botState.mode = 'error';
+    botState.botUsername = '';
+    botState.lastError = me.description || 'Invalid TELEGRAM_BOT_TOKEN (getMe failed)';
+    console.warn('Telegram Admin Bot failed getMe:', botState.lastError);
+    return getTelegramStatusSnapshot();
+  }
+  botState.botUsername = String((me.result as { username?: string }).username || '');
+
   if (admins.size === 0) {
+    botState.lastError = 'TELEGRAM_ADMIN_IDS is empty — add your numeric Telegram ID.';
     console.warn(
       'Telegram Admin Bot: TELEGRAM_BOT_TOKEN is set but TELEGRAM_ADMIN_IDS is empty; all bot commands will be denied.'
     );
@@ -1331,43 +1447,34 @@ export async function startTelegramAdminBot(): Promise<void> {
     ],
   }).catch(() => {});
 
-  const forcedMode = (process.env.TELEGRAM_MODE || '').trim().toLowerCase();
-  const externalBase = (
-    process.env.TELEGRAM_WEBHOOK_URL ||
-    (process.env.NODE_ENV === 'production' ? process.env.RENDER_EXTERNAL_URL || '' : '')
-  )
-    .trim()
-    .replace(/\/$/, '');
+  const forcedMode = stripQuotes(process.env.TELEGRAM_MODE).toLowerCase();
+  const externalBase = resolveWebhookBaseUrl();
 
   if (externalBase && forcedMode !== 'polling') {
     const webhookUrl = `${externalBase}/api/telegram/webhook`;
-    try {
-      const res = await callTelegramApi('setWebhook', {
-        url: webhookUrl,
-        secret_token: getTelegramWebhookSecret(),
-        allowed_updates: ['message', 'callback_query'],
-        drop_pending_updates: false,
-      });
-      if (res.ok) {
-        console.log('Telegram Admin Bot active in Webhook mode.');
-        return;
-      }
-      console.warn('Telegram setWebhook failed, falling back to polling:', res.description);
-    } catch (err) {
-      console.warn('Telegram setWebhook error, falling back to polling:', err);
+    const res = await callTelegramApi('setWebhook', {
+      url: webhookUrl,
+      secret_token: getTelegramWebhookSecret(),
+      allowed_updates: ['message', 'callback_query'],
+      drop_pending_updates: false,
+    });
+    if (res.ok) {
+      botState.mode = 'webhook';
+      botState.webhookUrl = webhookUrl;
+      console.log(`Telegram Admin Bot (@${botState.botUsername || 'bot'}) active in Webhook mode: ${webhookUrl}`);
+      return getTelegramStatusSnapshot();
     }
+    botState.lastError = res.description || 'setWebhook failed';
+    console.warn('Telegram setWebhook failed, falling back to polling:', botState.lastError);
   }
 
-  // Long-polling mode (development or single-instance Render without external webhook URL)
-  try {
-    await callTelegramApi('deleteWebhook', { drop_pending_updates: false });
-  } catch {
-    // Non-fatal
-  }
+  // Long-polling mode (local dev or fallback when no external HTTPS webhook URL is configured)
+  await callTelegramApi('deleteWebhook', { drop_pending_updates: false }).catch(() => {});
 
   pollingController = new AbortController();
   const signal = pollingController.signal;
-  console.log('Telegram Admin Bot active in Long-Polling mode.');
+  botState.mode = 'polling';
+  console.log(`Telegram Admin Bot (@${botState.botUsername || 'bot'}) active in Long-Polling mode.`);
 
   let offset = 0;
   let backoffMs = 2000;
@@ -1385,17 +1492,22 @@ export async function startTelegramAdminBot(): Promise<void> {
           ok: boolean;
           result?: TelegramUpdate[];
           description?: string;
+          error_code?: number;
         };
 
         if (!data.ok) {
           throw new Error(data.description || `HTTP ${res.status}`);
         }
 
+        if (botState.lastError && botState.lastError.includes('409')) {
+          botState.lastError = '';
+        }
         backoffMs = 2000;
         const updates = Array.isArray(data.result) ? data.result : [];
         for (const u of updates) {
           offset = Math.max(offset, u.update_id + 1);
           await processTelegramUpdate(u).catch((err) => {
+            botState.lastError = err instanceof Error ? err.message : String(err);
             console.error('Telegram update error:', err);
           });
         }
@@ -1403,13 +1515,21 @@ export async function startTelegramAdminBot(): Promise<void> {
         if (signal.aborted) break;
         const msg = err instanceof Error ? err.message : String(err);
         if (!msg.includes('AbortError')) {
+          botState.lastError = msg;
           console.warn(`Telegram polling retry in ${backoffMs}ms:`, msg);
         }
-        await new Promise((r) => setTimeout(r, backoffMs));
+        await new Promise((r) => setTimeout(r, msg.includes('409') ? 5000 : backoffMs));
         backoffMs = Math.min(30_000, backoffMs * 2);
       }
     }
   })();
+
+  return getTelegramStatusSnapshot();
+}
+
+export async function reconnectTelegramAdminBot(): Promise<TelegramBotRuntimeStatus> {
+  recordTelemetryEvent('TG_RECONNECT', 'Admin requested Telegram bot reconnect');
+  return startTelegramAdminBot();
 }
 
 export function stopTelegramAdminBot(): void {

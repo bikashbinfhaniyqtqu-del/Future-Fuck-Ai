@@ -48,6 +48,7 @@ import {
   formatDurationLabel,
   isAdminEmail,
   mergePaymentSettings,
+  reconnectTelegramBot,
   rejectPaymentRequestAtomic,
   savePaymentSettings,
   savePremiumPlan,
@@ -675,6 +676,28 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
       setRuntimeFeedback({
         type: 'err',
         msg: err instanceof Error ? err.message : 'Could not clear cooldowns.',
+      });
+    } finally {
+      setSavingRuntime(false);
+    }
+  };
+
+  const handleReconnectTelegram = async () => {
+    setSavingRuntime(true);
+    setRuntimeFeedback(null);
+    try {
+      const res = await reconnectTelegramBot();
+      setRuntimeState((prev) => (prev ? { ...prev, telegram: res.telegram } : prev));
+      setRuntimeFeedback({
+        type: res.ok ? 'ok' : 'err',
+        msg: res.ok
+          ? `Telegram bot @${res.telegram.botUsername || 'admin'} reconnected in ${res.telegram.mode} mode.`
+          : res.telegram.lastError || 'Telegram bot could not connect. Check TELEGRAM_BOT_TOKEN & TELEGRAM_ADMIN_IDS.',
+      });
+    } catch (err) {
+      setRuntimeFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'Could not reconnect Telegram bot.',
       });
     } finally {
       setSavingRuntime(false);
@@ -1775,6 +1798,56 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ user }) 
                     {runtimeState.telemetry.uptimeSec % 60}s · Banned: {runtimeState.telemetry.banCount}
                   </p>
                 </div>
+              </div>
+            )}
+
+            {runtimeState?.telegram && (
+              <div className="rounded-xl bg-[var(--surface-high)] border border-[var(--border-strong)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[13px] font-medium text-white">Telegram Admin Bot</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        runtimeState.telegram.mode === 'webhook' || runtimeState.telegram.mode === 'polling'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : runtimeState.telegram.mode === 'disabled'
+                            ? 'bg-amber-500/15 text-amber-200 border-amber-500/30'
+                            : 'bg-red-500/15 text-red-200 border-red-500/30'
+                      }`}
+                    >
+                      {runtimeState.telegram.mode === 'webhook'
+                        ? 'Webhook Live'
+                        : runtimeState.telegram.mode === 'polling'
+                          ? 'Polling Live'
+                          : runtimeState.telegram.mode === 'disabled'
+                            ? 'Token Missing'
+                            : 'Error'}
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-[#9CA3AF] break-words">
+                    {!runtimeState.telegram.configured
+                      ? 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_IDS in Render Environment Variables.'
+                      : `Bot: @${runtimeState.telegram.botUsername || 'unknown'} · Admins: ${runtimeState.telegram.adminIdsCount}${
+                          runtimeState.telegram.webhookUrl
+                            ? ` · Webhook: ${runtimeState.telegram.webhookUrl}`
+                            : ''
+                        }`}
+                  </p>
+                  {runtimeState.telegram.lastError && (
+                    <p className="text-[11.5px] text-amber-300 break-words">
+                      Last Error: {runtimeState.telegram.lastError}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={savingRuntime}
+                  onClick={() => void handleReconnectTelegram()}
+                  className="h-10 px-4 rounded-xl bg-[var(--accent-primary)]/20 hover:bg-[var(--accent-primary)]/30 border border-[var(--accent-primary)]/40 text-white text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${savingRuntime ? 'animate-spin' : ''}`} />
+                  <span>Reconnect Bot</span>
+                </button>
               </div>
             )}
 

@@ -35,8 +35,10 @@ import {
   updateStoredPaymentSettings,
 } from './server/paymentStore.ts';
 import {
+  getTelegramStatusSnapshot,
   handleTelegramWebhookRequest,
   notifyAdminsSecurityAlert,
+  reconnectTelegramAdminBot,
   startTelegramAdminBot,
   stopTelegramAdminBot,
 } from './server/telegramAdmin.ts';
@@ -273,8 +275,23 @@ async function startServer() {
       telemetry: getTelemetrySnapshot(),
       routes: getRouteHealthSnapshot(),
       providers: getProviderConfigSummary(),
+      telegram: getTelegramStatusSnapshot(),
       serverNowMs: Date.now(),
     });
+  });
+
+  app.post('/api/admin/telegram/reconnect', generalApiLimiter, async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isAuthorizedAdminEmail(authUser.email)) {
+      res.status(403).json({ error: 'Admin authorization required.' });
+      return;
+    }
+    const telegram = await reconnectTelegramAdminBot();
+    res.json({ ok: telegram.mode === 'webhook' || telegram.mode === 'polling', telegram });
   });
 
   app.post('/api/admin/config', generalApiLimiter, async (req: Request, res: Response) => {
