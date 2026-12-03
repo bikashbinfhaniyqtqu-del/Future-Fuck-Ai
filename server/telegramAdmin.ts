@@ -16,7 +16,20 @@ import {
   getPublicModels,
   getRouteHealthSnapshot,
 } from './aiRouter.ts';
-import { getStoredPaymentSettings, updateStoredPaymentSettings } from './paymentStore.ts';
+import {
+  formatIpLabel,
+  getActiveSubscriptionsList,
+  getKnownPaymentUsers,
+  getPaymentRequestById,
+  getPendingPaymentRequests,
+  getStoredPaymentSettings,
+  grantManualSubscription,
+  issuePaymentApproval,
+  recordPaymentRejection,
+  revokeUserSubscription,
+  type StoredPaymentRequest,
+  updateStoredPaymentSettings,
+} from './paymentStore.ts';
 import { getLiveSecuritySnapshot, resetAllDailyQuotas } from './security.ts';
 
 interface TelegramUser {
@@ -67,9 +80,16 @@ interface TelegramUpdate {
   callback_query?: TelegramCallbackQuery;
 }
 
-type PendingInputKind = 'qr_photo' | 'upi_id' | 'merchant_name' | 'system_prompt' | 'announcement';
+type PendingInputKind =
+  | 'qr_photo'
+  | 'upi_id'
+  | 'merchant_name'
+  | 'system_prompt'
+  | 'announcement'
+  | 'grant_premium_target';
 
 const pendingInputByChat = new Map<number, { kind: PendingInputKind; expiresAtMs: number }>();
+const pendingGrantTargetByChat = new Map<number, { userId: string; label: string; expiresAtMs: number }>();
 
 const TELEGRAM_PROMPT_PRESETS: Record<string, { label: string; prompt: string }> = {
   raw: {
@@ -227,6 +247,109 @@ export async function notifyAdminsSecurityAlert(title: string, details: string):
   );
 }
 
+export async function notifyAdminsPaymentRequest(req: StoredPaymentRequest): Promise<void> {
+  const token = getBotToken();
+  const admins = getAllowedAdminIds();
+  if (!token || admins.size === 0) return;
+
+  const text = [
+    '🚨 <b>NEW UPI PAYMENT PENDING</b>',
+    '',
+    `<b>User:</b> ${escapeHtml(req.userName)}`,
+    `<b>Account / ID:</b> <code>${escapeHtml(req.userEmail)}</code>`,
+    `<b>Target Key:</b> <code>${escapeHtml(req.userId)}</code>`,
+    `<b>Plan:</b> ${escapeHtml(req.planName)} (₹${req.amount} · ${formatMins(req.durationMinutes)})`,
+    `<b>UTR:</b> <code>${escapeHtml(req.utr)}</code>`,
+    `<b>Request ID:</b> <code>${escapeHtml(req.id)}</code>`,
+    req.screenshotData ? '<b>Proof:</b> 🖼 Screenshot attached' : '<b>Proof:</b> UTR only',
+    '',
+    '👇 <b>Tap Approve or Reject directly below:</b>',
+  ].join('\n');
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        { text: '✅ Approve & Activate', callback_data: `adm:pay_ok:${req.id}` },
+        { text: '❌ Reject', callback_data: `adm:pay_no:${req.id}` },
+      ],
+      [{ text: '💳 Open Payments & Premium', callback_data: 'adm:pay_menu' }],
+    ],
+  };
+
+  await Promise.all(
+    [...admins].map(async (chatId) => {
+      await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          reply_markup: replyMarkup,
+        }),
+      }).catch(() => {});
+
+      if (req.screenshotData && req.screenshotData.startsWith('data:image/')) {
+        try {
+          const base64Part = req.screenshotData.split(',')[1] || '';
+          const mimeMatch = /^data:(image\/[a-zA-Z0-9+.-]+);base64,/.exec(req.screenshotData);
+          const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+          const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+          const form = new FormData();
+          form.append('chat_id', String(chatId));
+          form.append('caption', `Payment Proof · UTR ${req.utr} (₹${req.amount})`);
+          form.append(
+            'photo',
+            new Blob([Buffer.from(base64Part, 'base64')], { type: mime }),
+            `proof-${req.utr}.${ext}`
+          );
+          await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+            method: 'POST',
+            body: form,
+          });
+        } catch {
+          // Non-fatal if screenshot upload fails
+        }
+      }
+    })
+  );
+}
+
+function formatMins(mins: number): string {
+  if (mins >= 1440 && mins % 1440 === 0) {
+    const d = mins / 1440;
+    return d === 1 ? '24 Hours' : `${d} Days`;
+  }
+  if (mins >= 60 && mins % 60 === 0) {
+    const h = mins / 60;
+    return h === 1 ? '1 Hour' : `${h} Hours`;
+  }
+  return `${mins} Mins`;
+}
+
+function formatRemainingTime(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${Math.max(1, m)}m`;
+}
+
+function parseDurationToMinutes(raw: string): number | null {
+  const s = raw.trim().toLowerCase();
+  const m = /^(\d{1,5})\s*(m|min|mins|h|hr|hrs|d|day|days)?$/.exec(s);
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const unit = m[2] || 'm';
+  if (unit.startsWith('d')) return Math.min(525_600, num * 1440);
+  if (unit.startsWith('h')) return Math.min(525_600, num * 60);
+  return Math.min(525_600, num);
+}
+
 function formatDuration(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -319,9 +442,11 @@ function buildMainDashboard() {
   const sec = getLiveSecuritySnapshot();
   const routesCount = getActiveRoutesCount();
   const pay = getStoredPaymentSettings();
+  const pendingCount = getPendingPaymentRequests().length;
+  const activeSubsCount = getActiveSubscriptionsList().length;
 
   const text = [
-    '<b>Future Fuck AI · Admin Panel</b>',
+    '<b>Future Fuck AI · Telegram Admin Panel</b>',
     '',
     `<b>Status:</b> ${cfg.maintenanceMode ? '🛠 Maintenance ON' : '🟢 Live &amp; Healthy'}`,
     `<b>Uptime:</b> <code>${formatDuration(stats.uptimeSec)}</code>`,
@@ -331,6 +456,7 @@ function buildMainDashboard() {
     `<b>Default Route:</b> <code>${escapeHtml(cfg.forcedModel)}</code>`,
     `<b>System Prompt:</b> ${cfg.globalSystemPrompt ? `✅ Custom (${cfg.globalSystemPrompt.length} chars)` : '⚡ Default Uncensored'}`,
     `<b>UPI QR &amp; Pay:</b> ${pay.qrImageData ? '✅ QR Set' : '❌ No QR'} · ${pay.upiId ? `<code>${escapeHtml(pay.upiId)}</code>` : '<i>No UPI ID</i>'} · ${pay.paymentsEnabled ? '🟢 ON' : '🔴 PAUSED'}`,
+    `<b>Premium Queue:</b> ⏳ <code>${pendingCount}</code> pending · 👑 <code>${activeSubsCount}</code> active VIP`,
     `<b>Code/Prompt Boost:</b> ${cfg.codePowerBoost ? '⚡ Enabled' : 'Standard'}`,
     `<b>Active Bans:</b> <code>${stats.banCount}</code>`,
     `<b>Banner:</b> ${cfg.announcement ? escapeHtml(cfg.announcement) : '<i>None</i>'}`,
@@ -340,6 +466,13 @@ function buildMainDashboard() {
   ].join('\n');
 
   const keyboard = [
+    [
+      {
+        text: pendingCount > 0 ? `💳 Payments (⏳ ${pendingCount})` : '💳 Payments & Premium',
+        callback_data: 'adm:pay_menu',
+      },
+      { text: `👑 Active VIP (${activeSubsCount})`, callback_data: 'adm:pay_active' },
+    ],
     [
       { text: '📷 QR Code & UPI', callback_data: 'adm:qr_menu' },
       { text: '🧠 System Prompt', callback_data: 'adm:prompt_menu' },
@@ -373,6 +506,213 @@ function buildMainDashboard() {
   ];
 
   return { text, reply_markup: { inline_keyboard: keyboard } };
+}
+
+function buildPaymentsMenu() {
+  const pending = getPendingPaymentRequests();
+  const active = getActiveSubscriptionsList();
+
+  return {
+    text: [
+      '<b>💳 Payments &amp; Premium Control</b>',
+      '',
+      `⏳ <b>Pending Approvals:</b> <code>${pending.length}</code>`,
+      `👑 <b>Active Premium Users:</b> <code>${active.length}</code>`,
+      '',
+      'Approve/Reject pending UPI requests, give Premium manually to any user, or revoke active Premium below.',
+    ].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [
+          {
+            text: `⏳ Pending Requests (${pending.length})`,
+            callback_data: 'adm:pay_pending',
+          },
+          {
+            text: `👑 Active VIP (${active.length})`,
+            callback_data: 'adm:pay_active',
+          },
+        ],
+        [{ text: '🎁 Give Premium to User', callback_data: 'adm:pay_give_list' }],
+        [{ text: '🔄 Refresh', callback_data: 'adm:pay_menu' }],
+        [{ text: '⬅️ Back to Panel', callback_data: 'adm:home' }],
+      ],
+    },
+  };
+}
+
+function buildPendingPaymentsView() {
+  const pending = getPendingPaymentRequests();
+  if (pending.length === 0) {
+    return {
+      text: [
+        '<b>⏳ Pending Payment Requests</b>',
+        '',
+        '<i>No pending UPI requests right now.</i>',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔄 Refresh', callback_data: 'adm:pay_pending' }],
+          [{ text: '⬅️ Payments Menu', callback_data: 'adm:pay_menu' }],
+        ],
+      },
+    };
+  }
+
+  const slice = pending.slice(0, 6);
+  const lines = slice.map(
+    (r, idx) =>
+      `${idx + 1}. <b>${escapeHtml(r.userName)}</b> (<code>${escapeHtml(r.userEmail)}</code>)\n   Plan: <b>${escapeHtml(
+        r.planName
+      )}</b> ₹${r.amount} (${formatMins(r.durationMinutes)}) · UTR: <code>${escapeHtml(r.utr)}</code>\n   ID: <code>${escapeHtml(
+        r.id
+      )}</code>`
+  );
+
+  const buttons: Array<Array<{ text: string; callback_data: string }>> = [];
+  for (let i = 0; i < slice.length; i += 1) {
+    const r = slice[i];
+    buttons.push([
+      {
+        text: `✅ #${i + 1} Approve (${r.userName.slice(0, 14)})`,
+        callback_data: `adm:pay_ok:${r.id}`,
+      },
+      {
+        text: `❌ #${i + 1} Reject`,
+        callback_data: `adm:pay_no:${r.id}`,
+      },
+    ]);
+  }
+  buttons.push([
+    { text: '🔄 Refresh', callback_data: 'adm:pay_pending' },
+    { text: '⬅️ Payments Menu', callback_data: 'adm:pay_menu' },
+  ]);
+
+  return {
+    text: [
+      `<b>⏳ Pending Payment Requests (${pending.length})</b>`,
+      '',
+      ...lines,
+    ].join('\n'),
+    reply_markup: { inline_keyboard: buttons },
+  };
+}
+
+function buildActivePremiumView() {
+  const active = getActiveSubscriptionsList();
+  if (active.length === 0) {
+    return {
+      text: [
+        '<b>👑 Active Premium Users</b>',
+        '',
+        '<i>No users currently have active Premium.</i>',
+        'Tap <b>🎁 Give Premium</b> to grant VIP to any user.',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🎁 Give Premium', callback_data: 'adm:pay_give_list' }],
+          [{ text: '⬅️ Payments Menu', callback_data: 'adm:pay_menu' }],
+        ],
+      },
+    };
+  }
+
+  const slice = active.slice(0, 8);
+  const lines = slice.map(
+    (s, idx) =>
+      `${idx + 1}. <b>${escapeHtml(s.userEmail || formatIpLabel(s.userId))}</b>\n   Plan: <b>${escapeHtml(
+        s.planName
+      )}</b> · Left: <code>${formatRemainingTime(s.remainingMs)}</code>\n   Key: <code>${escapeHtml(
+        s.userId
+      )}</code>`
+  );
+
+  const buttons: Array<Array<{ text: string; callback_data: string }>> = slice.map((s, idx) => [
+    {
+      text: `🗑 Remove #${idx + 1} (${(s.userEmail || s.userId).slice(0, 18)})`,
+      callback_data: `adm:pay_rev:${idx}`,
+    },
+  ]);
+
+  buttons.push([
+    { text: '🎁 Give Premium', callback_data: 'adm:pay_give_list' },
+    { text: '🔄 Refresh', callback_data: 'adm:pay_active' },
+  ]);
+  buttons.push([{ text: '⬅️ Payments Menu', callback_data: 'adm:pay_menu' }]);
+
+  return {
+    text: [
+      `<b>👑 Active Premium Users (${active.length})</b>`,
+      '',
+      ...lines,
+    ].join('\n'),
+    reply_markup: { inline_keyboard: buttons },
+  };
+}
+
+function buildGivePremiumListView() {
+  const known = getKnownPaymentUsers().slice(0, 8);
+  const lines =
+    known.length === 0
+      ? ['<i>No recent visitors tracked yet.</i>']
+      : known.map(
+          (u, idx) =>
+            `${idx + 1}. ${u.active ? '👑' : '👤'} <b>${escapeHtml(u.label)}</b>\n   ID: <code>${escapeHtml(
+              u.userId
+            )}</code>`
+        );
+
+  const buttons: Array<Array<{ text: string; callback_data: string }>> = [
+    [{ text: '⌨️ Enter User ID / Email / Name', callback_data: 'adm:wait_grant_target' }],
+  ];
+  for (let i = 0; i < known.length; i += 2) {
+    const pair = known.slice(i, i + 2).map((u, offset) => ({
+      text: `${u.active ? '👑' : '🎁'} #${i + offset + 1} ${u.label.slice(0, 16)}`,
+      callback_data: `adm:grant_pick:${i + offset}`,
+    }));
+    buttons.push(pair);
+  }
+  buttons.push([{ text: '⬅️ Payments Menu', callback_data: 'adm:pay_menu' }]);
+
+  return {
+    text: [
+      '<b>🎁 Give Premium Manually</b>',
+      '',
+      'Pick a recent user below, tap <b>⌨️ Enter User ID / Email / Name</b>, or run:',
+      '<code>/givepremium email_or_ip_code 24h</code>',
+      '',
+      ...lines,
+    ].join('\n'),
+    reply_markup: { inline_keyboard: buttons },
+  };
+}
+
+function buildDurationPickerView(target: { userId: string; label: string }) {
+  return {
+    text: [
+      '<b>🎁 Select Premium Duration</b>',
+      '',
+      `<b>Target User:</b> ${escapeHtml(target.label)}`,
+      `<b>User Key:</b> <code>${escapeHtml(target.userId)}</code>`,
+      '',
+      'Choose how long to activate Unlimited Premium:',
+    ].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: '⚡ 20 Mins', callback_data: 'adm:grant_dur:20' },
+          { text: '⏱ 1 Hour', callback_data: 'adm:grant_dur:60' },
+          { text: '🔥 3 Hours', callback_data: 'adm:grant_dur:180' },
+        ],
+        [
+          { text: '🌟 24 Hours', callback_data: 'adm:grant_dur:1440' },
+          { text: '👑 7 Days', callback_data: 'adm:grant_dur:10080' },
+          { text: '💎 30 Days', callback_data: 'adm:grant_dur:43200' },
+        ],
+        [{ text: '❌ Cancel', callback_data: 'adm:pay_menu' }],
+      ],
+    },
+  };
 }
 
 function buildQrMenu() {
@@ -634,6 +974,11 @@ function buildHelpView() {
       '<b>Telegram Admin Commands</b>',
       '',
       '<code>/admin</code> or <code>/menu</code> — Open interactive dashboard',
+      '<code>/payments</code> — Pending approvals, Active VIP, Give/Remove Premium',
+      '<code>/approve &lt;request_id&gt;</code> — Approve a pending UPI payment',
+      '<code>/reject &lt;request_id&gt; [reason]</code> — Reject a pending UPI payment',
+      '<code>/givepremium &lt;email_or_id_or_ipcode&gt; &lt;20m|1h|3h|24h|7d|30d&gt;</code> — Grant Premium',
+      '<code>/removepremium &lt;email_or_id_or_ipcode&gt;</code> — Remove active Premium',
       '<code>/qr</code> — Open QR Code &amp; UPI menu (or send a QR photo with caption /setqr)',
       '<code>/setqr &lt;https_url|clear&gt;</code> — Set QR image from URL or clear QR',
       '<code>/setupi &lt;upi_id&gt;</code> — Set live UPI ID',
@@ -817,6 +1162,39 @@ async function handlePendingTextInput(chatId: number, rawText: string): Promise<
     updateAdminConfig({ announcement: trimmed });
     recordTelemetryEvent('ADMIN_BANNER', `Updated banner: ${trimmed.slice(0, 60)}`);
     await sendAdminMessage(chatId, buildAnnounceMenu());
+    return true;
+  }
+
+  if (pendingKind === 'grant_premium_target') {
+    const users = getKnownPaymentUsers();
+    const qLower = trimmed.toLowerCase().replace(/^auto-ip\s*\(?/i, '').replace(/\)$/, '');
+    const matched = users.find(
+      (u) =>
+        u.userId.toLowerCase() === qLower ||
+        u.userId.toLowerCase().startsWith(`ip_${qLower}`) ||
+        u.label.toLowerCase().includes(qLower)
+    );
+    const target = matched
+      ? { userId: matched.userId, label: matched.label }
+      : /^[a-zA-Z0-9_-]{1,128}$/.test(trimmed)
+        ? { userId: trimmed, label: formatIpLabel(trimmed) }
+        : null;
+
+    if (!target) {
+      setPendingInput(chatId, 'grant_premium_target');
+      await sendAdminMessage(chatId, {
+        text: `❌ Could not find user matching <code>${escapeHtml(trimmed)}</code>.\nSend a valid Firebase UID, email, visitor name, or short IP code (e.g. <code>27FD99AD</code>), or tap Cancel.`,
+        reply_markup: { inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:pay_give_list' }]] },
+      });
+      return true;
+    }
+
+    pendingGrantTargetByChat.set(chatId, {
+      userId: target.userId,
+      label: target.label,
+      expiresAtMs: Date.now() + 10 * 60_000,
+    });
+    await sendAdminMessage(chatId, buildDurationPickerView(target));
     return true;
   }
 
@@ -1060,9 +1438,152 @@ async function handleAdminCommand(chatId: number, rawText: string) {
       await sendAdminMessage(chatId, buildLogsView());
       return;
     }
+    case '/payments':
+    case '/premium': {
+      clearPendingInput(chatId);
+      await sendAdminMessage(chatId, buildPaymentsMenu());
+      return;
+    }
+    case '/approve': {
+      const reqId = rest[0];
+      if (!reqId) {
+        await sendAdminMessage(chatId, buildPendingPaymentsView());
+        return;
+      }
+      const reqRecord = getPaymentRequestById(reqId);
+      if (!reqRecord) {
+        await sendAdminMessage(chatId, {
+          text: `❌ Request <code>${escapeHtml(reqId)}</code> not found.`,
+          reply_markup: buildPendingPaymentsView().reply_markup,
+        });
+        return;
+      }
+      const res = issuePaymentApproval('telegram-admin', {
+        requestId: reqRecord.id,
+        userId: reqRecord.userId,
+        userEmail: reqRecord.userEmail,
+        planId: reqRecord.planId,
+        planName: reqRecord.planName,
+        amount: reqRecord.amount,
+        durationMinutes: reqRecord.durationMinutes,
+        utr: reqRecord.utr,
+      });
+      if (!res.ok) {
+        await sendAdminMessage(chatId, {
+          text: `⚠️ ${escapeHtml(res.error)}`,
+          reply_markup: buildPendingPaymentsView().reply_markup,
+        });
+        return;
+      }
+      await sendAdminMessage(chatId, {
+        text: `✅ <b>Payment Approved &amp; Premium Activated!</b>\n\n<b>User:</b> ${escapeHtml(
+          reqRecord.userName
+        )} (<code>${escapeHtml(reqRecord.userEmail)}</code>)\n<b>Plan:</b> ${escapeHtml(
+          reqRecord.planName
+        )} (₹${reqRecord.amount})\n<b>Expires:</b> <code>${new Date(
+          res.expiresAtMs
+        ).toUTCString()}</code>`,
+        reply_markup: buildPaymentsMenu().reply_markup,
+      });
+      return;
+    }
+    case '/reject': {
+      const reqId = rest[0];
+      if (!reqId) {
+        await sendAdminMessage(chatId, buildPendingPaymentsView());
+        return;
+      }
+      const reqRecord = getPaymentRequestById(reqId);
+      if (!reqRecord) {
+        await sendAdminMessage(chatId, {
+          text: `❌ Request <code>${escapeHtml(reqId)}</code> not found.`,
+          reply_markup: buildPendingPaymentsView().reply_markup,
+        });
+        return;
+      }
+      const reason = rest.slice(1).join(' ').trim() || 'Rejected by Telegram Admin';
+      const res = recordPaymentRejection('telegram-admin', {
+        requestId: reqRecord.id,
+        userId: reqRecord.userId,
+        utr: reqRecord.utr,
+        amount: reqRecord.amount,
+        reason,
+      });
+      if (!res.ok) {
+        await sendAdminMessage(chatId, {
+          text: `⚠️ ${escapeHtml(res.error)}`,
+          reply_markup: buildPendingPaymentsView().reply_markup,
+        });
+        return;
+      }
+      await sendAdminMessage(chatId, {
+        text: `❌ <b>Payment Rejected</b>\nRequest: <code>${escapeHtml(reqRecord.id)}</code>\nUTR: <code>${escapeHtml(
+          reqRecord.utr
+        )}</code>\nReason: ${escapeHtml(reason)}`,
+        reply_markup: buildPaymentsMenu().reply_markup,
+      });
+      return;
+    }
+    case '/givepremium':
+    case '/addpremium': {
+      const target = rest[0];
+      const durStr = rest[1] || '24h';
+      if (!target) {
+        await sendAdminMessage(chatId, buildGivePremiumListView());
+        return;
+      }
+      const mins = parseDurationToMinutes(durStr);
+      if (!mins) {
+        await sendAdminMessage(chatId, {
+          text: 'Usage: <code>/givepremium &lt;email_or_uid_or_ipcode&gt; &lt;20m|1h|3h|24h|7d|30d&gt;</code>',
+        });
+        return;
+      }
+      const planLabel = `VIP ${formatMins(mins)}`;
+      const grantRes = grantManualSubscription('telegram-admin', target, mins, planLabel);
+      if (!grantRes.ok) {
+        await sendAdminMessage(chatId, {
+          text: `❌ ${escapeHtml(grantRes.error)}`,
+          reply_markup: buildGivePremiumListView().reply_markup,
+        });
+        return;
+      }
+      await sendAdminMessage(chatId, {
+        text: `👑 <b>Premium Activated!</b>\n\n<b>User:</b> ${escapeHtml(grantRes.label)}\n<b>Key:</b> <code>${escapeHtml(
+          grantRes.subscription.userId
+        )}</code>\n<b>Plan:</b> ${escapeHtml(grantRes.subscription.planName)}\n<b>Expires:</b> <code>${new Date(
+          grantRes.subscription.expiresAtMs
+        ).toUTCString()}</code>`,
+        reply_markup: buildActivePremiumView().reply_markup,
+      });
+      return;
+    }
+    case '/removepremium':
+    case '/revokepremium': {
+      const target = rest[0];
+      if (!target) {
+        await sendAdminMessage(chatId, buildActivePremiumView());
+        return;
+      }
+      const revRes = revokeUserSubscription('telegram-admin', target);
+      if (!revRes.ok) {
+        await sendAdminMessage(chatId, {
+          text: `❌ ${escapeHtml(revRes.error)}`,
+          reply_markup: buildActivePremiumView().reply_markup,
+        });
+        return;
+      }
+      await sendAdminMessage(chatId, {
+        text: `🗑 <b>Premium Removed!</b>\n\n<b>User:</b> ${escapeHtml(revRes.label)}\n<b>Key:</b> <code>${escapeHtml(
+          revRes.userId
+        )}</code>`,
+        reply_markup: buildActivePremiumView().reply_markup,
+      });
+      return;
+    }
     default: {
       await sendAdminMessage(chatId, {
-        text: 'Tap below to open the Admin Dashboard or view <code>/help</code>.',
+        text: 'Tap below to open the Telegram Admin Dashboard or view <code>/help</code>.',
         reply_markup: buildMainDashboard().reply_markup,
       });
     }
@@ -1290,6 +1811,204 @@ async function handleCallbackQuery(query: TelegramCallbackQuery) {
       await editAdminMessage(chatId, messageId, buildLogsView());
     } else if (data === 'adm:help') {
       await editAdminMessage(chatId, messageId, buildHelpView());
+    } else if (data === 'adm:pay_menu') {
+      clearPendingInput(chatId);
+      pendingGrantTargetByChat.delete(chatId);
+      await editAdminMessage(chatId, messageId, buildPaymentsMenu());
+    } else if (data === 'adm:pay_pending') {
+      await editAdminMessage(chatId, messageId, buildPendingPaymentsView());
+    } else if (data === 'adm:pay_active') {
+      await editAdminMessage(chatId, messageId, buildActivePremiumView());
+    } else if (data === 'adm:pay_give_list') {
+      clearPendingInput(chatId);
+      pendingGrantTargetByChat.delete(chatId);
+      await editAdminMessage(chatId, messageId, buildGivePremiumListView());
+    } else if (data === 'adm:wait_grant_target') {
+      setPendingInput(chatId, 'grant_premium_target');
+      toast = 'Send User ID, email, or name';
+      await editAdminMessage(chatId, messageId, {
+        text: [
+          '<b>🎁 Enter User to Grant Premium</b>',
+          '',
+          'Send the user’s <b>Email</b>, <b>Visitor Name</b>, <b>Firebase UID</b>, or <b>Auto-IP Code</b> (example: <code>27FD99AD</code>).',
+        ].join('\n'),
+        reply_markup: {
+          inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:pay_give_list' }]],
+        },
+      });
+    } else if (data.startsWith('adm:grant_pick:')) {
+      const idx = Number(data.slice('adm:grant_pick:'.length));
+      const known = getKnownPaymentUsers().slice(0, 8);
+      const picked = Number.isInteger(idx) ? known[idx] : undefined;
+      if (!picked) {
+        toast = 'User list updated — pick again';
+        await editAdminMessage(chatId, messageId, buildGivePremiumListView());
+      } else {
+        pendingGrantTargetByChat.set(chatId, {
+          userId: picked.userId,
+          label: picked.label,
+          expiresAtMs: Date.now() + 10 * 60_000,
+        });
+        await editAdminMessage(
+          chatId,
+          messageId,
+          buildDurationPickerView({ userId: picked.userId, label: picked.label })
+        );
+      }
+    } else if (data.startsWith('adm:grant_dur:')) {
+      const mins = Number(data.slice('adm:grant_dur:'.length));
+      const target = pendingGrantTargetByChat.get(chatId);
+      pendingGrantTargetByChat.delete(chatId);
+      if (!target || Date.now() > target.expiresAtMs || !Number.isFinite(mins) || mins < 1) {
+        toast = 'Session expired — pick user again';
+        await editAdminMessage(chatId, messageId, buildGivePremiumListView());
+      } else {
+        const res = grantManualSubscription(
+          'telegram-admin',
+          target.userId,
+          mins,
+          `VIP ${formatMins(mins)}`
+        );
+        if (!res.ok) {
+          toast = res.error.slice(0, 60);
+          await editAdminMessage(chatId, messageId, buildPaymentsMenu());
+        } else {
+          toast = `Activated ${formatMins(mins)} VIP!`;
+          await editAdminMessage(chatId, messageId, {
+            text: [
+              '✅ <b>Premium Activated Successfully!</b>',
+              '',
+              `<b>User:</b> ${escapeHtml(res.label)}`,
+              `<b>Plan:</b> ${escapeHtml(res.subscription.planName)}`,
+              `<b>Key:</b> <code>${escapeHtml(res.subscription.userId)}</code>`,
+              `<b>Expires:</b> <code>${new Date(res.subscription.expiresAtMs).toUTCString()}</code>`,
+            ].join('\n'),
+            reply_markup: buildActivePremiumView().reply_markup,
+          });
+        }
+      }
+    } else if (data.startsWith('adm:pay_rev:')) {
+      const idx = Number(data.slice('adm:pay_rev:'.length));
+      const active = getActiveSubscriptionsList().slice(0, 8);
+      const sub = Number.isInteger(idx) ? active[idx] : undefined;
+      if (!sub) {
+        toast = 'Subscription list refreshed';
+        await editAdminMessage(chatId, messageId, buildActivePremiumView());
+      } else {
+        const res = revokeUserSubscription('telegram-admin', sub.userId);
+        toast = res.ok ? `Removed Premium from ${res.label.slice(0, 20)}` : 'Could not remove';
+        await editAdminMessage(chatId, messageId, buildActivePremiumView());
+      }
+    } else if (data.startsWith('adm:pay_rev_id:')) {
+      const targetUid = data.slice('adm:pay_rev_id:'.length);
+      const res = revokeUserSubscription('telegram-admin', targetUid);
+      toast = res.ok ? 'Premium removed!' : 'Could not remove';
+      await editAdminMessage(chatId, messageId, {
+        text: res.ok
+          ? `🗑 <b>Premium Revoked</b>\n\n<b>User:</b> ${escapeHtml(res.label)}\n<b>Key:</b> <code>${escapeHtml(
+              res.userId
+            )}</code>`
+          : `⚠️ ${escapeHtml(res.error)}`,
+        reply_markup: buildPaymentsMenu().reply_markup,
+      });
+    } else if (data.startsWith('adm:pay_ok:')) {
+      const reqId = data.slice('adm:pay_ok:'.length);
+      const reqRecord = getPaymentRequestById(reqId);
+      if (!reqRecord) {
+        toast = 'Request not found';
+        await editAdminMessage(chatId, messageId, buildPendingPaymentsView());
+      } else {
+        const res = issuePaymentApproval('telegram-admin', {
+          requestId: reqRecord.id,
+          userId: reqRecord.userId,
+          userEmail: reqRecord.userEmail,
+          planId: reqRecord.planId,
+          planName: reqRecord.planName,
+          amount: reqRecord.amount,
+          durationMinutes: reqRecord.durationMinutes,
+          utr: reqRecord.utr,
+        });
+        if (!res.ok) {
+          toast = res.error.slice(0, 60);
+          await editAdminMessage(chatId, messageId, {
+            text: `⚠️ <b>${escapeHtml(res.error)}</b>\n\nRequest: <code>${escapeHtml(
+              reqRecord.id
+            )}</code>\nUTR: <code>${escapeHtml(reqRecord.utr)}</code>`,
+            reply_markup: buildPendingPaymentsView().reply_markup,
+          });
+        } else {
+          toast = 'Payment Approved & VIP Activated!';
+          await editAdminMessage(chatId, messageId, {
+            text: [
+              '✅ <b>UPI PAYMENT APPROVED &amp; PREMIUM ACTIVE</b>',
+              '',
+              `<b>User:</b> ${escapeHtml(reqRecord.userName)} (<code>${escapeHtml(
+                reqRecord.userEmail
+              )}</code>)`,
+              `<b>Plan:</b> ${escapeHtml(reqRecord.planName)} (₹${reqRecord.amount} · ${formatMins(
+                reqRecord.durationMinutes
+              )})`,
+              `<b>UTR:</b> <code>${escapeHtml(reqRecord.utr)}</code>`,
+              `<b>Expires:</b> <code>${new Date(res.expiresAtMs).toUTCString()}</code>`,
+            ].join('\n'),
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: '🗑 Remove / Revoke Premium',
+                    callback_data: `adm:pay_rev_id:${reqRecord.userId}`,
+                  },
+                ],
+                [
+                  { text: '⏳ Pending Queue', callback_data: 'adm:pay_pending' },
+                  { text: '🏠 Panel', callback_data: 'adm:home' },
+                ],
+              ],
+            },
+          });
+        }
+      }
+    } else if (data.startsWith('adm:pay_no:')) {
+      const reqId = data.slice('adm:pay_no:'.length);
+      const reqRecord = getPaymentRequestById(reqId);
+      if (!reqRecord) {
+        toast = 'Request not found';
+        await editAdminMessage(chatId, messageId, buildPendingPaymentsView());
+      } else {
+        const res = recordPaymentRejection('telegram-admin', {
+          requestId: reqRecord.id,
+          userId: reqRecord.userId,
+          utr: reqRecord.utr,
+          amount: reqRecord.amount,
+          reason: 'Rejected by Admin after UPI check',
+        });
+        if (!res.ok) {
+          toast = res.error.slice(0, 60);
+          await editAdminMessage(chatId, messageId, buildPendingPaymentsView());
+        } else {
+          toast = 'Payment Rejected';
+          await editAdminMessage(chatId, messageId, {
+            text: [
+              '❌ <b>UPI PAYMENT REJECTED</b>',
+              '',
+              `<b>User:</b> ${escapeHtml(reqRecord.userName)} (<code>${escapeHtml(
+                reqRecord.userEmail
+              )}</code>)`,
+              `<b>Plan:</b> ${escapeHtml(reqRecord.planName)} (₹${reqRecord.amount})`,
+              `<b>UTR:</b> <code>${escapeHtml(reqRecord.utr)}</code>`,
+              `<b>Request ID:</b> <code>${escapeHtml(reqRecord.id)}</code>`,
+            ].join('\n'),
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: '⏳ Pending Queue', callback_data: 'adm:pay_pending' },
+                  { text: '🏠 Panel', callback_data: 'adm:home' },
+                ],
+              ],
+            },
+          });
+        }
+      }
     }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Action failed';
@@ -1432,6 +2151,9 @@ export async function startTelegramAdminBot(): Promise<TelegramBotRuntimeStatus>
   void callTelegramApi('setMyCommands', {
     commands: [
       { command: 'admin', description: 'Open live admin control panel' },
+      { command: 'payments', description: 'Approve/reject UPI & manage VIP users' },
+      { command: 'givepremium', description: 'Grant Premium to any user manually' },
+      { command: 'removepremium', description: 'Remove Premium from any user' },
       { command: 'qr', description: 'Upload QR code & manage UPI settings' },
       { command: 'setupi', description: 'Set live UPI ID' },
       { command: 'setprompt', description: 'Add or edit global AI System Prompt' },

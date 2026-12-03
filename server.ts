@@ -35,11 +35,13 @@ import {
   issuePaymentApproval,
   recordPaymentRejection,
   submitAutoIpPaymentRequest,
+  trackKnownVisitor,
   updateStoredPaymentSettings,
 } from './server/paymentStore.ts';
 import {
   getTelegramStatusSnapshot,
   handleTelegramWebhookRequest,
+  notifyAdminsPaymentRequest,
   notifyAdminsSecurityAlert,
   reconnectTelegramAdminBot,
   startTelegramAdminBot,
@@ -101,6 +103,7 @@ async function startServer() {
   app.get('/api/subscription/status', generalApiLimiter, async (req: Request, res: Response) => {
     const authUser = await verifyFirebaseUser(req);
     const callerKey = authUser?.uid || resolveAutoIpUserId(req);
+    trackKnownVisitor(callerKey, authUser?.email);
     const tokenHeader = req.headers['x-subscription-token'];
     const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
     const verification = checkActiveSubscription(callerKey, subToken);
@@ -139,6 +142,7 @@ async function startServer() {
   app.get('/api/payments/my-status', generalApiLimiter, async (req: Request, res: Response) => {
     const authUser = await verifyFirebaseUser(req);
     const callerKey = authUser?.uid || resolveAutoIpUserId(req);
+    trackKnownVisitor(callerKey, authUser?.email);
     const tokenHeader = req.headers['x-subscription-token'];
     const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
     res.json(getVisitorPaymentSnapshot(callerKey, subToken));
@@ -148,6 +152,8 @@ async function startServer() {
     const authUser = await verifyFirebaseUser(req);
     const callerKey = authUser?.uid || resolveAutoIpUserId(req);
     const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const payerLabel = typeof b.payerLabel === 'string' ? b.payerLabel : '';
+    trackKnownVisitor(callerKey, authUser?.email, payerLabel);
     const result = submitAutoIpPaymentRequest(callerKey, {
       planId: String(b.planId || ''),
       planName: String(b.planName || ''),
@@ -155,16 +161,14 @@ async function startServer() {
       durationMinutes: Number(b.durationMinutes),
       utr: String(b.utr || ''),
       screenshotData: typeof b.screenshotData === 'string' ? b.screenshotData : '',
-      payerLabel: typeof b.payerLabel === 'string' ? b.payerLabel : '',
+      payerLabel,
+      userEmail: authUser?.email,
     });
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    void notifyAdminsSecurityAlert(
-      'NEW AUTO-IP UPI PAYMENT PENDING',
-      `Visitor: ${result.request.userName} (${result.request.userEmail})\nPlan: ${result.request.planName} (₹${result.request.amount})\nUTR: ${result.request.utr}\nRequest ID: ${result.request.id}\nApprove in Admin Panel -> Payment Requests.`
-    );
+    void notifyAdminsPaymentRequest(result.request);
     res.json({ ok: true, request: result.request, serverNowMs: Date.now() });
   });
 
@@ -198,7 +202,7 @@ async function startServer() {
     }
     void notifyAdminsSecurityAlert(
       'NEW UPI PAYMENT PENDING APPROVAL',
-      `User: ${authUser.email}\nPlan: ${planName} (₹${amount})\nUTR: ${utr}\nRequest ID: ${requestId}\nReview & approve in Admin Dashboard.`
+      `User: ${authUser.email}\nPlan: ${planName} (₹${amount})\nUTR: ${utr}\nRequest ID: ${requestId}\nUse Telegram Bot /payments to Approve or Reject.`
     );
     res.json({ ok: true, serverNowMs: Date.now() });
   });
@@ -366,6 +370,7 @@ async function startServer() {
     const tokenHeader = req.headers['x-subscription-token'];
     const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
     const effectiveSubUid = verifiedUid || resolveAutoIpUserId(req);
+    trackKnownVisitor(effectiveSubUid, authUser?.email);
     const premium = checkActiveSubscription(effectiveSubUid, subToken);
     res.json({
       ...status,
@@ -413,7 +418,8 @@ async function startServer() {
       return;
     }
 
-    const verifiedUid = (await verifyFirebaseUser(req))?.uid ?? null;
+    const authChatUser = await verifyFirebaseUser(req);
+    const verifiedUid = authChatUser?.uid ?? null;
     const banStatus = isCallerBanned(req, verifiedUid);
     if (banStatus.banned) {
       res.status(403).json({
@@ -460,6 +466,7 @@ async function startServer() {
     const tokenHeader = req.headers['x-subscription-token'];
     const subToken = typeof tokenHeader === 'string' ? tokenHeader : null;
     const effectiveSubUid = verifiedUid || resolveAutoIpUserId(req);
+    trackKnownVisitor(effectiveSubUid, authChatUser?.email);
     const premiumCheck = checkActiveSubscription(effectiveSubUid, subToken);
     const hasActivePremium = premiumCheck.active;
 

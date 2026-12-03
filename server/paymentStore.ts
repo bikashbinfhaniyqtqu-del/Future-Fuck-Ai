@@ -144,14 +144,23 @@ export interface StoredPaymentSettings {
   updatedAtMs: number;
 }
 
+export interface KnownVisitorRecord {
+  userId: string;
+  label: string;
+  email?: string;
+  lastSeenMs: number;
+}
+
 interface PaymentStoreState {
   processedRequests: Record<string, ProcessedPaymentRecord>;
   usedUtrs: Record<string, string>;
   subscriptions: Record<string, ServerSubscriptionRecord>;
+  revokedBeforeMs: Record<string, number>;
   paymentRequests: Record<string, StoredPaymentRequest>;
   paymentHistory: StoredPaymentHistoryItem[];
   adminLogs: StoredAdminLogItem[];
   paymentSettings: StoredPaymentSettings;
+  knownVisitors: Record<string, KnownVisitorRecord>;
 }
 
 const DEFAULT_PAYMENT_SETTINGS: StoredPaymentSettings = {
@@ -181,6 +190,10 @@ function loadPaymentStore(): PaymentStoreState {
         usedUtrs: raw.usedUtrs && typeof raw.usedUtrs === 'object' ? raw.usedUtrs : {},
         subscriptions:
           raw.subscriptions && typeof raw.subscriptions === 'object' ? raw.subscriptions : {},
+        revokedBeforeMs:
+          raw.revokedBeforeMs && typeof raw.revokedBeforeMs === 'object'
+            ? raw.revokedBeforeMs
+            : {},
         paymentRequests:
           raw.paymentRequests && typeof raw.paymentRequests === 'object'
             ? raw.paymentRequests
@@ -195,6 +208,8 @@ function loadPaymentStore(): PaymentStoreState {
                 id: 'global',
               }
             : { ...DEFAULT_PAYMENT_SETTINGS },
+        knownVisitors:
+          raw.knownVisitors && typeof raw.knownVisitors === 'object' ? raw.knownVisitors : {},
       };
     }
   } catch {
@@ -204,10 +219,12 @@ function loadPaymentStore(): PaymentStoreState {
     processedRequests: {},
     usedUtrs: {},
     subscriptions: {},
+    revokedBeforeMs: {},
     paymentRequests: {},
     paymentHistory: [],
     adminLogs: [],
     paymentSettings: { ...DEFAULT_PAYMENT_SETTINGS },
+    knownVisitors: {},
   };
 }
 
@@ -322,6 +339,7 @@ export interface SubmitAutoIpPaymentInput {
   utr: string;
   screenshotData?: string;
   payerLabel?: string;
+  userEmail?: string;
 }
 
 export function submitAutoIpPaymentRequest(
@@ -343,10 +361,14 @@ export function submitAutoIpPaymentRequest(
     input.screenshotData.length <= 450_000
       ? input.screenshotData
       : '';
+  const cleanEmail =
+    typeof input.userEmail === 'string' && input.userEmail.trim()
+      ? input.userEmail.trim().slice(0, 120)
+      : '';
   const payerLabel =
     typeof input.payerLabel === 'string' && input.payerLabel.trim()
       ? input.payerLabel.trim().slice(0, 80)
-      : formatIpLabel(callerUserId);
+      : cleanEmail || formatIpLabel(callerUserId);
 
   if (!VALID_ID_RE.test(planId) || !planName) {
     return { ok: false, status: 400, error: 'Please select a valid premium plan.' };
@@ -378,7 +400,7 @@ export function submitAutoIpPaymentRequest(
   const reqRecord: StoredPaymentRequest = {
     id: requestId,
     userId: callerUserId,
-    userEmail: formatIpLabel(callerUserId),
+    userEmail: cleanEmail || formatIpLabel(callerUserId),
     userName: payerLabel,
     planId,
     planName,
@@ -705,9 +727,11 @@ export function checkActiveSubscription(
     return { serverNowMs, active: false, status: 'NONE', remainingMs: 0 };
   }
 
+  const revokedCutoff = storeState.revokedBeforeMs[callerUserId] || 0;
   const stored = storeState.subscriptions[callerUserId] || null;
   const claims = verifySubscriptionEntitlement(entitlementToken);
-  const validClaims = claims && claims.uid === callerUserId ? claims : null;
+  const validClaims =
+    claims && claims.uid === callerUserId && claims.iatMs > revokedCutoff ? claims : null;
 
   let bestPlanId: string | undefined;
   let bestPlanName: string | undefined;
@@ -873,3 +897,259 @@ export function updateStoredPaymentSettings(
   );
   return next;
 }
+
+export function getPaymentRequestById(requestId: string): StoredPaymentRequest | null {
+  return storeState.paymentRequests[requestId.trim()] || null;
+}
+
+export function getPendingPaymentRequests(): StoredPaymentRequest[] {
+  return Object.values(storeState.paymentRequests)
+    .filter((r) => r.status === 'PENDING')
+    .sort((a, b) => b.submittedAtMs - a.submittedAtMs);
+}
+
+export function getActiveSubscriptionsList(): Array<ServerSubscriptionRecord & { remainingMs: number }> {
+  const nowMs = Date.now();
+  return Object.values(storeState.subscriptions)
+    .filter((s) => s.expiresAtMs > nowMs)
+    .map((s) => ({
+      ...s,
+      userEmail: s.userEmail || formatIpLabel(s.userId),
+      remainingMs: s.expiresAtMs - nowMs,
+    }))
+    .sort((a, b) => b.expiresAtMs - a.expiresAtMs);
+}
+
+export function trackKnownVisitor(userId: string, email?: string | null, displayName?: string | null): void {
+  if (!userId || !VALID_ID_RE.test(userId)) return;
+  const nowMs = Date.now();
+  const cleanEmail = email?.trim().slice(0, 120) || undefined;
+  const cleanName = displayName?.trim().slice(0, 80) || '';
+  const prev = storeState.knownVisitors[userId];
+  const label = cleanEmail
+    ? cleanName
+      ? `${cleanName} (${cleanEmail})`
+      : cleanEmail
+    : prev?.label || formatIpLabel(userId);
+
+  storeState.knownVisitors[userId] = {
+    userId,
+    label,
+    email: cleanEmail || prev?.email,
+    lastSeenMs: nowMs,
+  };
+
+  const keys = Object.keys(storeState.knownVisitors);
+  if (keys.length > 300) {
+    const sorted = keys
+      .map((k) => storeState.knownVisitors[k])
+      .sort((a, b) => b.lastSeenMs - a.lastSeenMs)
+      .slice(0, 200);
+    storeState.knownVisitors = Object.fromEntries(sorted.map((v) => [v.userId, v]));
+  }
+  schedulePersistStore();
+}
+
+export function getKnownPaymentUsers(): Array<{
+  userId: string;
+  label: string;
+  active: boolean;
+  expiresAtMs?: number;
+}> {
+  const nowMs = Date.now();
+  const map = new Map<string, { userId: string; label: string; active: boolean; expiresAtMs?: number }>();
+
+  for (const sub of Object.values(storeState.subscriptions)) {
+    const active = sub.expiresAtMs > nowMs;
+    map.set(sub.userId, {
+      userId: sub.userId,
+      label: sub.userEmail || formatIpLabel(sub.userId),
+      active,
+      expiresAtMs: sub.expiresAtMs,
+    });
+  }
+
+  for (const req of Object.values(storeState.paymentRequests).sort((a, b) => b.submittedAtMs - a.submittedAtMs)) {
+    if (!map.has(req.userId)) {
+      map.set(req.userId, {
+        userId: req.userId,
+        label: req.userName && req.userName !== req.userEmail ? `${req.userName} (${req.userEmail})` : req.userEmail,
+        active: false,
+      });
+    }
+  }
+
+  for (const v of Object.values(storeState.knownVisitors).sort((a, b) => b.lastSeenMs - a.lastSeenMs)) {
+    if (!map.has(v.userId)) {
+      map.set(v.userId, {
+        userId: v.userId,
+        label: v.label,
+        active: false,
+      });
+    }
+  }
+
+  return [...map.values()].slice(0, 20);
+}
+
+export function resolveTargetUserKey(rawQuery: string): { userId: string; label: string } | null {
+  const q = rawQuery.trim();
+  if (!q) return null;
+
+  if (storeState.subscriptions[q]) {
+    const sub = storeState.subscriptions[q];
+    return { userId: sub.userId, label: sub.userEmail || formatIpLabel(sub.userId) };
+  }
+
+  if (storeState.knownVisitors[q]) {
+    const v = storeState.knownVisitors[q];
+    return { userId: v.userId, label: v.label };
+  }
+
+  const lower = q.toLowerCase().replace(/^auto-ip\s*\(?/i, '').replace(/\)$/, '');
+
+  for (const sub of Object.values(storeState.subscriptions)) {
+    if (
+      sub.userId.toLowerCase() === lower ||
+      sub.userId.toLowerCase().startsWith(`ip_${lower}`) ||
+      (sub.userEmail && sub.userEmail.toLowerCase().includes(lower))
+    ) {
+      return { userId: sub.userId, label: sub.userEmail || formatIpLabel(sub.userId) };
+    }
+  }
+
+  const sortedReqs = Object.values(storeState.paymentRequests).sort(
+    (a, b) => b.submittedAtMs - a.submittedAtMs
+  );
+  for (const req of sortedReqs) {
+    if (
+      req.userId.toLowerCase() === lower ||
+      req.userId.toLowerCase().startsWith(`ip_${lower}`) ||
+      req.userEmail.toLowerCase().includes(lower) ||
+      req.userName.toLowerCase().includes(lower)
+    ) {
+      return {
+        userId: req.userId,
+        label: req.userName && req.userName !== req.userEmail ? `${req.userName} (${req.userEmail})` : req.userEmail,
+      };
+    }
+  }
+
+  for (const v of Object.values(storeState.knownVisitors).sort((a, b) => b.lastSeenMs - a.lastSeenMs)) {
+    if (
+      v.userId.toLowerCase() === lower ||
+      v.userId.toLowerCase().startsWith(`ip_${lower}`) ||
+      (v.email && v.email.toLowerCase().includes(lower)) ||
+      v.label.toLowerCase().includes(lower)
+    ) {
+      return { userId: v.userId, label: v.label };
+    }
+  }
+
+  // If caller passed a valid Firebase UID or full ip_<hash>, allow direct manual grant even before first request
+  if (VALID_ID_RE.test(q)) {
+    return { userId: q, label: formatIpLabel(q) };
+  }
+
+  return null;
+}
+
+export function grantManualSubscription(
+  adminActor: string,
+  targetQuery: string,
+  durationMinutes: number,
+  planName = 'VIP Manual'
+):
+  | { ok: true; subscription: ServerSubscriptionRecord; label: string }
+  | { ok: false; error: string } {
+  const resolved = resolveTargetUserKey(targetQuery);
+  if (!resolved) {
+    return {
+      ok: false,
+      error: `Could not find or validate user "${targetQuery}". Pass a valid User ID, short IP code (e.g. 27FD99AD), or visitor name.`,
+    };
+  }
+  const mins = Math.floor(Number(durationMinutes));
+  if (!Number.isFinite(mins) || mins < 1 || mins > 525_600) {
+    return { ok: false, error: 'Duration must be between 1 minute and 365 days (525600m).' };
+  }
+
+  const nowMs = Date.now();
+  const current = storeState.subscriptions[resolved.userId];
+  const baseStart = current && current.expiresAtMs > nowMs ? current.expiresAtMs : nowMs;
+  const expiresAtMs = baseStart + mins * 60_000;
+  const requestId = `manual_${nowMs.toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const cleanPlanName = planName.trim().slice(0, 60) || 'VIP Manual';
+
+  const entitlementToken = signSubscriptionEntitlement({
+    v: 1,
+    uid: resolved.userId,
+    pid: 'plan_manual',
+    pname: cleanPlanName,
+    rid: requestId,
+    iatMs: nowMs,
+    expMs: expiresAtMs,
+  });
+
+  const record: ServerSubscriptionRecord = {
+    userId: resolved.userId,
+    userEmail: resolved.label,
+    planId: 'plan_manual',
+    planName: cleanPlanName,
+    requestId,
+    activatedAtMs: nowMs,
+    expiresAtMs,
+    approvedBy: adminActor,
+    entitlementToken,
+  };
+
+  storeState.subscriptions[resolved.userId] = record;
+  storeState.adminLogs.unshift({
+    id: `log_${nowMs.toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    action: 'GRANT_PREMIUM',
+    actorEmail: adminActor,
+    targetId: resolved.userId,
+    detail: `Manually granted ${cleanPlanName} (${mins} mins) to ${resolved.label}`,
+    createdAtMs: nowMs,
+  });
+  if (storeState.adminLogs.length > 500) storeState.adminLogs.length = 500;
+
+  schedulePersistStore();
+  recordTelemetryEvent(
+    'PREMIUM_GRANTED',
+    `${adminActor} granted ${cleanPlanName} (${mins}m) to ${resolved.label}`
+  );
+
+  return { ok: true, subscription: record, label: resolved.label };
+}
+
+export function revokeUserSubscription(
+  adminActor: string,
+  targetQuery: string
+): { ok: true; userId: string; label: string } | { ok: false; error: string } {
+  const resolved = resolveTargetUserKey(targetQuery);
+  if (!resolved) {
+    return { ok: false, error: `No user matched "${targetQuery}".` };
+  }
+
+  const existing = storeState.subscriptions[resolved.userId];
+  const nowMs = Date.now();
+  delete storeState.subscriptions[resolved.userId];
+  storeState.revokedBeforeMs[resolved.userId] = nowMs;
+
+  storeState.adminLogs.unshift({
+    id: `log_${nowMs.toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+    action: 'REVOKE_PREMIUM',
+    actorEmail: adminActor,
+    targetId: resolved.userId,
+    detail: `Revoked Premium (${existing?.planName || 'Active Plan'}) from ${resolved.label}`,
+    createdAtMs: nowMs,
+  });
+  if (storeState.adminLogs.length > 500) storeState.adminLogs.length = 500;
+
+  schedulePersistStore();
+  recordTelemetryEvent('PREMIUM_REVOKED', `${adminActor} revoked Premium from ${resolved.label}`);
+
+  return { ok: true, userId: resolved.userId, label: resolved.label };
+}
+
