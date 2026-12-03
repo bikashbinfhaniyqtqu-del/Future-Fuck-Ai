@@ -58,6 +58,14 @@ export interface TelemetryEvent {
   detail: string;
 }
 
+const ENV_DEFAULT_SYSTEM_PROMPT = (
+  process.env.GLOBAL_SYSTEM_PROMPT ||
+  process.env.DEFAULT_GLOBAL_SYSTEM_PROMPT ||
+  ''
+)
+  .trim()
+  .slice(0, 4000);
+
 const DEFAULT_CONFIG: AdminRuntimeConfig = {
   maintenanceMode: false,
   maintenanceMessage:
@@ -70,12 +78,14 @@ const DEFAULT_CONFIG: AdminRuntimeConfig = {
   forcedModel: 'auto',
   codePowerBoost: true,
   uncensoredOnlyMode: true,
-  globalSystemPrompt: '',
+  globalSystemPrompt: ENV_DEFAULT_SYSTEM_PROMPT,
   banned: {},
 };
 
+let hadLocalAdminStoreOnBoot = false;
 let adminConfig: AdminRuntimeConfig = loadAdminConfig();
 let persistTimer: NodeJS.Timeout | null = null;
+let vaultDirtyHook: (() => void) | null = null;
 
 const telemetry = {
   startedAtMs: Date.now(),
@@ -90,44 +100,49 @@ const telemetry = {
   recentEvents: [] as TelemetryEvent[],
 };
 
+function normalizeAdminConfig(parsed: Partial<AdminRuntimeConfig>): AdminRuntimeConfig {
+  return {
+    maintenanceMode: Boolean(parsed.maintenanceMode),
+    maintenanceMessage:
+      typeof parsed.maintenanceMessage === 'string' && parsed.maintenanceMessage.trim()
+        ? parsed.maintenanceMessage.trim().slice(0, 280)
+        : DEFAULT_CONFIG.maintenanceMessage,
+    dailyQuotaLimit:
+      typeof parsed.dailyQuotaLimit === 'number' &&
+      Number.isFinite(parsed.dailyQuotaLimit) &&
+      parsed.dailyQuotaLimit >= 0 &&
+      parsed.dailyQuotaLimit <= MAX_DAILY_QA_LIMIT
+        ? Math.floor(parsed.dailyQuotaLimit)
+        : DEFAULT_CONFIG.dailyQuotaLimit,
+    announcement:
+      typeof parsed.announcement === 'string'
+        ? parsed.announcement.trim().slice(0, 240)
+        : '',
+    forcedModel:
+      typeof parsed.forcedModel === 'string' && /^[a-z0-9._-]{1,64}$/.test(parsed.forcedModel)
+        ? parsed.forcedModel
+        : 'auto',
+    codePowerBoost:
+      typeof parsed.codePowerBoost === 'boolean' ? parsed.codePowerBoost : true,
+    uncensoredOnlyMode:
+      typeof parsed.uncensoredOnlyMode === 'boolean' ? parsed.uncensoredOnlyMode : true,
+    globalSystemPrompt:
+      typeof parsed.globalSystemPrompt === 'string'
+        ? parsed.globalSystemPrompt.trim().slice(0, 4000) || ENV_DEFAULT_SYSTEM_PROMPT
+        : ENV_DEFAULT_SYSTEM_PROMPT,
+    banned:
+      parsed.banned && typeof parsed.banned === 'object' && !Array.isArray(parsed.banned)
+        ? parsed.banned
+        : {},
+  };
+}
+
 function loadAdminConfig(): AdminRuntimeConfig {
   try {
     if (fs.existsSync(ADMIN_STORE_PATH)) {
+      hadLocalAdminStoreOnBoot = true;
       const parsed = JSON.parse(fs.readFileSync(ADMIN_STORE_PATH, 'utf8')) as Partial<AdminRuntimeConfig>;
-      return {
-        maintenanceMode: Boolean(parsed.maintenanceMode),
-        maintenanceMessage:
-          typeof parsed.maintenanceMessage === 'string' && parsed.maintenanceMessage.trim()
-            ? parsed.maintenanceMessage.trim().slice(0, 280)
-            : DEFAULT_CONFIG.maintenanceMessage,
-        dailyQuotaLimit:
-          typeof parsed.dailyQuotaLimit === 'number' &&
-          Number.isFinite(parsed.dailyQuotaLimit) &&
-          parsed.dailyQuotaLimit >= 0 &&
-          parsed.dailyQuotaLimit <= MAX_DAILY_QA_LIMIT
-            ? Math.floor(parsed.dailyQuotaLimit)
-            : DEFAULT_CONFIG.dailyQuotaLimit,
-        announcement:
-          typeof parsed.announcement === 'string'
-            ? parsed.announcement.trim().slice(0, 240)
-            : '',
-        forcedModel:
-          typeof parsed.forcedModel === 'string' && /^[a-z0-9._-]{1,64}$/.test(parsed.forcedModel)
-            ? parsed.forcedModel
-            : 'auto',
-        codePowerBoost:
-          typeof parsed.codePowerBoost === 'boolean' ? parsed.codePowerBoost : true,
-        uncensoredOnlyMode:
-          typeof parsed.uncensoredOnlyMode === 'boolean' ? parsed.uncensoredOnlyMode : true,
-        globalSystemPrompt:
-          typeof parsed.globalSystemPrompt === 'string'
-            ? parsed.globalSystemPrompt.trim().slice(0, 4000)
-            : '',
-        banned:
-          parsed.banned && typeof parsed.banned === 'object' && !Array.isArray(parsed.banned)
-            ? parsed.banned
-            : {},
-      };
+      return normalizeAdminConfig(parsed);
     }
   } catch {
     // Fallback cleanly to defaults
@@ -135,7 +150,10 @@ function loadAdminConfig(): AdminRuntimeConfig {
   return { ...DEFAULT_CONFIG, banned: {} };
 }
 
-function schedulePersistAdminConfig(): void {
+function schedulePersistAdminConfig(notifyCloud = true): void {
+  if (notifyCloud && vaultDirtyHook) {
+    vaultDirtyHook();
+  }
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
@@ -148,6 +166,20 @@ function schedulePersistAdminConfig(): void {
       });
   }, 300);
   persistTimer.unref();
+}
+
+export function registerAdminVaultDirtyHook(fn: () => void): void {
+  vaultDirtyHook = fn;
+}
+
+export function hasLocalAdminStoreOnBoot(): boolean {
+  return hadLocalAdminStoreOnBoot;
+}
+
+export function hydrateAdminConfigFromVault(raw: Partial<AdminRuntimeConfig>): void {
+  if (!raw || typeof raw !== 'object') return;
+  adminConfig = normalizeAdminConfig(raw);
+  schedulePersistAdminConfig(false);
 }
 
 export function getAdminConfig(): AdminRuntimeConfig {

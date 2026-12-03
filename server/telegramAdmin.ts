@@ -30,6 +30,7 @@ import {
   type StoredPaymentRequest,
   updateStoredPaymentSettings,
 } from './paymentStore.ts';
+import { getCloudVaultStatus, syncCloudVaultNow } from './cloudVault.ts';
 import { getLiveSecuritySnapshot, resetAllDailyQuotas } from './security.ts';
 
 interface TelegramUser {
@@ -444,6 +445,7 @@ function buildMainDashboard() {
   const pay = getStoredPaymentSettings();
   const pendingCount = getPendingPaymentRequests().length;
   const activeSubsCount = getActiveSubscriptionsList().length;
+  const vault = getCloudVaultStatus();
 
   const text = [
     '<b>Future Fuck AI · Telegram Admin Panel</b>',
@@ -457,6 +459,7 @@ function buildMainDashboard() {
     `<b>System Prompt:</b> ${cfg.globalSystemPrompt ? `✅ Custom (${cfg.globalSystemPrompt.length} chars)` : '⚡ Default Uncensored'}`,
     `<b>UPI QR &amp; Pay:</b> ${pay.qrImageData ? '✅ QR Set' : '❌ No QR'} · ${pay.upiId ? `<code>${escapeHtml(pay.upiId)}</code>` : '<i>No UPI ID</i>'} · ${pay.paymentsEnabled ? '🟢 ON' : '🔴 PAUSED'}`,
     `<b>Premium Queue:</b> ⏳ <code>${pendingCount}</code> pending · 👑 <code>${activeSubsCount}</code> active VIP`,
+    `<b>Cloud Vault:</b> ${vault.vaultMessageId ? `☁️ ✅ Auto-Saved (msg #${vault.vaultMessageId})` : '☁️ ⏳ Ready (save QR/Prompt to pin)'}`,
     `<b>Code/Prompt Boost:</b> ${cfg.codePowerBoost ? '⚡ Enabled' : 'Standard'}`,
     `<b>Active Bans:</b> <code>${stats.banCount}</code>`,
     `<b>Banner:</b> ${cfg.announcement ? escapeHtml(cfg.announcement) : '<i>None</i>'}`,
@@ -500,6 +503,7 @@ function buildMainDashboard() {
       { text: `🚫 Bans (${stats.banCount})`, callback_data: 'adm:bans' },
     ],
     [
+      { text: '☁️ Sync Backup', callback_data: 'adm:vault_sync' },
       { text: '🧾 Audit Logs', callback_data: 'adm:logs' },
       { text: '❓ Commands', callback_data: 'adm:help' },
     ],
@@ -1096,8 +1100,9 @@ async function handleIncomingPhotoOrImageDoc(chatId: number, msg: TelegramMessag
   }
 
   updateStoredPaymentSettings('telegram-admin', { qrImageData: dl.dataUrl });
+  void syncCloudVaultNow();
   await sendAdminMessage(chatId, {
-    text: '✅ <b>UPI QR Code Uploaded &amp; Published Live!</b>\n\nUsers on the Premium page will see this QR code automatically.',
+    text: '✅ <b>UPI QR Code Uploaded, Saved to Cloud Vault &amp; Published Live!</b>\n\nUsers on the Premium page will see this QR code automatically even after Render updates/restarts.',
     reply_markup: buildQrMenu().reply_markup,
   });
   return true;
@@ -1116,8 +1121,9 @@ async function handlePendingTextInput(chatId: number, rawText: string): Promise<
   if (pendingKind === 'qr_photo') {
     if (/^https?:\/\//i.test(trimmed)) {
       updateStoredPaymentSettings('telegram-admin', { qrImageData: trimmed });
+      void syncCloudVaultNow();
       await sendAdminMessage(chatId, {
-        text: '✅ <b>QR Image URL Published Live!</b>',
+        text: '✅ <b>QR Image URL Published Live &amp; Cloud Backed Up!</b>',
         reply_markup: buildQrMenu().reply_markup,
       });
     } else {
@@ -1132,8 +1138,9 @@ async function handlePendingTextInput(chatId: number, rawText: string): Promise<
 
   if (pendingKind === 'upi_id') {
     updateStoredPaymentSettings('telegram-admin', { upiId: trimmed });
+    void syncCloudVaultNow();
     await sendAdminMessage(chatId, {
-      text: `✅ <b>UPI ID Saved Live:</b> <code>${escapeHtml(trimmed.slice(0, 120))}</code>`,
+      text: `✅ <b>UPI ID Saved Live &amp; Cloud Backed Up:</b> <code>${escapeHtml(trimmed.slice(0, 120))}</code>`,
       reply_markup: buildQrMenu().reply_markup,
     });
     return true;
@@ -1141,6 +1148,7 @@ async function handlePendingTextInput(chatId: number, rawText: string): Promise<
 
   if (pendingKind === 'merchant_name') {
     updateStoredPaymentSettings('telegram-admin', { merchantName: trimmed });
+    void syncCloudVaultNow();
     await sendAdminMessage(chatId, {
       text: `✅ <b>Payee Name Updated:</b> ${escapeHtml(trimmed.slice(0, 120))}`,
       reply_markup: buildQrMenu().reply_markup,
@@ -1151,8 +1159,9 @@ async function handlePendingTextInput(chatId: number, rawText: string): Promise<
   if (pendingKind === 'system_prompt') {
     updateAdminConfig({ globalSystemPrompt: trimmed });
     recordTelemetryEvent('ADMIN_SYS_PROMPT', `Updated via Telegram (${trimmed.length} chars)`);
+    void syncCloudVaultNow();
     await sendAdminMessage(chatId, {
-      text: `✅ <b>Global System Prompt Updated (${Math.min(trimmed.length, 4000)} chars)!</b>\n\nAll AI models on the website are now strictly following this instruction.`,
+      text: `✅ <b>Global System Prompt Updated &amp; Cloud Backed Up (${Math.min(trimmed.length, 4000)} chars)!</b>\n\nAll AI models on the website are now strictly following this instruction (survives updates/restarts).`,
       reply_markup: buildSystemPromptMenu().reply_markup,
     });
     return true;
@@ -1581,6 +1590,18 @@ async function handleAdminCommand(chatId: number, rawText: string) {
       });
       return;
     }
+    case '/backup':
+    case '/sync': {
+      const ok = await syncCloudVaultNow();
+      const v = getCloudVaultStatus();
+      await sendAdminMessage(chatId, {
+        text: ok
+          ? `☁️ <b>Cloud Vault Synced!</b>\n\nQR Code, UPI ID, Global System Prompt, Quota, Bans &amp; VIPs are pinned silently in msg <code>#${v.vaultMessageId || '?'}</code> and will auto-restore after every Render update/restart.`
+          : `⚠️ <b>Cloud Sync issue:</b> ${escapeHtml(v.lastError || 'Check TELEGRAM_ADMIN_IDS & bot permissions.')}`,
+        reply_markup: buildMainDashboard().reply_markup,
+      });
+      return;
+    }
     default: {
       await sendAdminMessage(chatId, {
         text: 'Tap below to open the Telegram Admin Dashboard or view <code>/help</code>.',
@@ -1809,6 +1830,13 @@ async function handleCallbackQuery(query: TelegramCallbackQuery) {
       await editAdminMessage(chatId, messageId, buildBansView());
     } else if (data === 'adm:logs') {
       await editAdminMessage(chatId, messageId, buildLogsView());
+    } else if (data === 'adm:vault_sync') {
+      const ok = await syncCloudVaultNow();
+      const v = getCloudVaultStatus();
+      toast = ok
+        ? `☁️ Cloud Vault Synced (#${v.vaultMessageId || 'ok'})`
+        : `Sync failed: ${(v.lastError || 'error').slice(0, 40)}`;
+      await editAdminMessage(chatId, messageId, buildMainDashboard());
     } else if (data === 'adm:help') {
       await editAdminMessage(chatId, messageId, buildHelpView());
     } else if (data === 'adm:pay_menu') {

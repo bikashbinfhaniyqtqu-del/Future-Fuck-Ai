@@ -163,54 +163,74 @@ interface PaymentStoreState {
   knownVisitors: Record<string, KnownVisitorRecord>;
 }
 
+const ENV_UPI_ID = (process.env.DEFAULT_UPI_ID || '').trim().slice(0, 120);
+const ENV_MERCHANT_NAME = (process.env.DEFAULT_MERCHANT_NAME || 'Future Fuck AI').trim().slice(0, 120);
+const ENV_QR_IMAGE_DATA = (process.env.DEFAULT_UPI_QR_IMAGE || '').trim().slice(0, 500_000);
+const ENV_PAYMENTS_ENABLED =
+  process.env.DEFAULT_UPI_PAYMENTS_ENABLED === 'false' ? false : true;
+
 const DEFAULT_PAYMENT_SETTINGS: StoredPaymentSettings = {
   id: 'global',
-  upiId: '',
-  merchantName: 'Future Fuck AI',
-  qrImageData: '',
+  upiId: ENV_UPI_ID,
+  merchantName: ENV_MERCHANT_NAME || 'Future Fuck AI',
+  qrImageData: ENV_QR_IMAGE_DATA,
   instructions:
     '1. Scan QR or copy UPI ID and pay the exact plan amount.\n2. Enter your 12-digit UTR number after payment.\n3. Wait for manual verification (usually 1-5 mins).',
-  paymentsEnabled: true,
+  paymentsEnabled: ENV_PAYMENTS_ENABLED,
   updatedBy: '',
   updatedAtMs: 0,
 };
 
+let hadLocalPaymentStoreOnBoot = false;
 let storeState: PaymentStoreState = loadPaymentStore();
 let persistTimer: NodeJS.Timeout | null = null;
+let paymentVaultDirtyHook: (() => void) | null = null;
+
+function normalizePaymentStoreState(raw: Partial<PaymentStoreState>): PaymentStoreState {
+  const rawSettings: Partial<StoredPaymentSettings> =
+    raw.paymentSettings && typeof raw.paymentSettings === 'object' ? raw.paymentSettings : {};
+  return {
+    processedRequests:
+      raw.processedRequests && typeof raw.processedRequests === 'object'
+        ? raw.processedRequests
+        : {},
+    usedUtrs: raw.usedUtrs && typeof raw.usedUtrs === 'object' ? raw.usedUtrs : {},
+    subscriptions:
+      raw.subscriptions && typeof raw.subscriptions === 'object' ? raw.subscriptions : {},
+    revokedBeforeMs:
+      raw.revokedBeforeMs && typeof raw.revokedBeforeMs === 'object'
+        ? raw.revokedBeforeMs
+        : {},
+    paymentRequests:
+      raw.paymentRequests && typeof raw.paymentRequests === 'object'
+        ? raw.paymentRequests
+        : {},
+    paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory : [],
+    adminLogs: Array.isArray(raw.adminLogs) ? raw.adminLogs : [],
+    paymentSettings: {
+      ...DEFAULT_PAYMENT_SETTINGS,
+      ...rawSettings,
+      id: 'global',
+      upiId: (typeof rawSettings.upiId === 'string' ? rawSettings.upiId : '') || ENV_UPI_ID,
+      merchantName:
+        (typeof rawSettings.merchantName === 'string' && rawSettings.merchantName) ||
+        ENV_MERCHANT_NAME ||
+        'Future Fuck AI',
+      qrImageData:
+        (typeof rawSettings.qrImageData === 'string' ? rawSettings.qrImageData : '') ||
+        ENV_QR_IMAGE_DATA,
+    },
+    knownVisitors:
+      raw.knownVisitors && typeof raw.knownVisitors === 'object' ? raw.knownVisitors : {},
+  };
+}
 
 function loadPaymentStore(): PaymentStoreState {
   try {
     if (fs.existsSync(PAYMENT_STORE_PATH)) {
+      hadLocalPaymentStoreOnBoot = true;
       const raw = JSON.parse(fs.readFileSync(PAYMENT_STORE_PATH, 'utf8')) as Partial<PaymentStoreState>;
-      return {
-        processedRequests:
-          raw.processedRequests && typeof raw.processedRequests === 'object'
-            ? raw.processedRequests
-            : {},
-        usedUtrs: raw.usedUtrs && typeof raw.usedUtrs === 'object' ? raw.usedUtrs : {},
-        subscriptions:
-          raw.subscriptions && typeof raw.subscriptions === 'object' ? raw.subscriptions : {},
-        revokedBeforeMs:
-          raw.revokedBeforeMs && typeof raw.revokedBeforeMs === 'object'
-            ? raw.revokedBeforeMs
-            : {},
-        paymentRequests:
-          raw.paymentRequests && typeof raw.paymentRequests === 'object'
-            ? raw.paymentRequests
-            : {},
-        paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory : [],
-        adminLogs: Array.isArray(raw.adminLogs) ? raw.adminLogs : [],
-        paymentSettings:
-          raw.paymentSettings && typeof raw.paymentSettings === 'object'
-            ? {
-                ...DEFAULT_PAYMENT_SETTINGS,
-                ...raw.paymentSettings,
-                id: 'global',
-              }
-            : { ...DEFAULT_PAYMENT_SETTINGS },
-        knownVisitors:
-          raw.knownVisitors && typeof raw.knownVisitors === 'object' ? raw.knownVisitors : {},
-      };
+      return normalizePaymentStoreState(raw);
     }
   } catch {
     // Fallback to clean store
@@ -228,7 +248,10 @@ function loadPaymentStore(): PaymentStoreState {
   };
 }
 
-function schedulePersistStore(): void {
+function schedulePersistStore(notifyCloud = true): void {
+  if (notifyCloud && paymentVaultDirtyHook) {
+    paymentVaultDirtyHook();
+  }
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
@@ -241,6 +264,59 @@ function schedulePersistStore(): void {
       });
   }, 250);
   persistTimer.unref();
+}
+
+export function registerPaymentVaultDirtyHook(fn: () => void): void {
+  paymentVaultDirtyHook = fn;
+}
+
+export function hasLocalPaymentStoreOnBoot(): boolean {
+  return hadLocalPaymentStoreOnBoot;
+}
+
+export function exportPaymentStoreForVault(): PaymentStoreState {
+  // Keep screenshots on PENDING requests only (up to 8 newest) so cloud backup stays compact & fast
+  let pendingScreenshotsKept = 0;
+  const compactRequests: Record<string, StoredPaymentRequest> = {};
+  const sortedReqs = Object.values(storeState.paymentRequests)
+    .sort((a, b) => b.submittedAtMs - a.submittedAtMs)
+    .slice(0, 120);
+
+  for (const r of sortedReqs) {
+    let keepShot = '';
+    if (r.status === 'PENDING' && r.screenshotData && pendingScreenshotsKept < 8) {
+      keepShot = r.screenshotData;
+      pendingScreenshotsKept += 1;
+    }
+    compactRequests[r.id] = {
+      ...r,
+      screenshotData: keepShot,
+    };
+  }
+
+  return {
+    processedRequests: storeState.processedRequests,
+    usedUtrs: storeState.usedUtrs,
+    subscriptions: storeState.subscriptions,
+    revokedBeforeMs: storeState.revokedBeforeMs,
+    paymentRequests: compactRequests,
+    paymentHistory: storeState.paymentHistory.slice(0, 120),
+    adminLogs: storeState.adminLogs.slice(0, 120),
+    paymentSettings: storeState.paymentSettings,
+    knownVisitors: storeState.knownVisitors,
+  };
+}
+
+export function hydratePaymentStoreFromVault(raw: Partial<PaymentStoreState>): void {
+  if (!raw || typeof raw !== 'object') return;
+  const normalized = normalizePaymentStoreState(raw);
+  // Preserve any visitor activity captured during startup before vault hydration finished
+  normalized.knownVisitors = {
+    ...normalized.knownVisitors,
+    ...storeState.knownVisitors,
+  };
+  storeState = normalized;
+  schedulePersistStore(false);
 }
 
 export interface EntitlementClaims {

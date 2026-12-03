@@ -52,6 +52,7 @@ import {
   getRouteHealthSnapshot,
   streamWithAutoRouting,
 } from './server/aiRouter.ts';
+import { restoreFromCloudVault } from './server/cloudVault.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -577,6 +578,11 @@ async function startServer() {
       res.status(500).json({ error: 'Internal server error.' });
     }
   });
+
+  await Promise.race([
+    restoreFromCloudVault(),
+    new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+  ]);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Future Fuck AI backend listening on http://0.0.0.0:${PORT}`);
