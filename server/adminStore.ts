@@ -64,7 +64,7 @@ const ENV_DEFAULT_SYSTEM_PROMPT = (
   ''
 )
   .trim()
-  .slice(0, 4000);
+  .slice(0, 16000);
 
 const DEFAULT_CONFIG: AdminRuntimeConfig = {
   maintenanceMode: false,
@@ -128,7 +128,7 @@ function normalizeAdminConfig(parsed: Partial<AdminRuntimeConfig>): AdminRuntime
       typeof parsed.uncensoredOnlyMode === 'boolean' ? parsed.uncensoredOnlyMode : true,
     globalSystemPrompt:
       typeof parsed.globalSystemPrompt === 'string'
-        ? parsed.globalSystemPrompt.trim().slice(0, 4000) || ENV_DEFAULT_SYSTEM_PROMPT
+        ? parsed.globalSystemPrompt.trim().slice(0, 16000) || ENV_DEFAULT_SYSTEM_PROMPT
         : ENV_DEFAULT_SYSTEM_PROMPT,
     banned:
       parsed.banned && typeof parsed.banned === 'object' && !Array.isArray(parsed.banned)
@@ -218,7 +218,7 @@ export function updateAdminConfig(patch: Partial<AdminRuntimeConfig>): AdminRunt
     adminConfig.uncensoredOnlyMode = patch.uncensoredOnlyMode;
   }
   if (typeof patch.globalSystemPrompt === 'string') {
-    adminConfig.globalSystemPrompt = patch.globalSystemPrompt.trim().slice(0, 4000);
+    adminConfig.globalSystemPrompt = patch.globalSystemPrompt.trim().slice(0, 16000);
   }
   schedulePersistAdminConfig();
   return adminConfig;

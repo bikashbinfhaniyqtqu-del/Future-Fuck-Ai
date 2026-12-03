@@ -1161,7 +1161,7 @@ async function handlePendingTextInput(chatId: number, rawText: string): Promise<
     recordTelemetryEvent('ADMIN_SYS_PROMPT', `Updated via Telegram (${trimmed.length} chars)`);
     void syncCloudVaultNow();
     await sendAdminMessage(chatId, {
-      text: `✅ <b>Global System Prompt Updated &amp; Cloud Backed Up (${Math.min(trimmed.length, 4000)} chars)!</b>\n\nAll AI models on the website are now strictly following this instruction (survives updates/restarts).`,
+      text: `✅ <b>Global System Prompt Updated &amp; Cloud Backed Up (${Math.min(trimmed.length, 16000)} chars)!</b>\n\nAll AI models on the website are now strictly following this instruction (survives updates/restarts).`,
       reply_markup: buildSystemPromptMenu().reply_markup,
     });
     return true;
@@ -1309,11 +1309,13 @@ async function handleAdminCommand(chatId: number, rawText: string) {
       if (argStr.toLowerCase() === 'clear' || argStr.toLowerCase() === 'off') {
         updateAdminConfig({ globalSystemPrompt: '' });
         recordTelemetryEvent('ADMIN_SYS_PROMPT', 'Cleared global system prompt via Telegram');
+        void syncCloudVaultNow();
         await sendAdminMessage(chatId, buildSystemPromptMenu());
         return;
       }
       updateAdminConfig({ globalSystemPrompt: argStr });
       recordTelemetryEvent('ADMIN_SYS_PROMPT', `Updated via Telegram (${argStr.length} chars)`);
+      void syncCloudVaultNow();
       await sendAdminMessage(chatId, buildSystemPromptMenu());
       return;
     }
@@ -1723,8 +1725,8 @@ async function handleCallbackQuery(query: TelegramCallbackQuery) {
         text: [
           '<b>✏️ Send Your Global System Prompt Now</b>',
           '',
-          'Write and send your custom System Prompt message (up to 4000 characters).',
-          'It will be strictly injected across every AI conversation.',
+          'Write and send your custom System Prompt message (or upload a <code>.txt</code> / <code>.md</code> file up to <b>16,000</b> characters).',
+          'All AI models on the website will strictly follow every rule in it.',
         ].join('\n'),
         reply_markup: {
           inline_keyboard: [[{ text: '❌ Cancel', callback_data: 'adm:prompt_menu' }]],
@@ -2081,6 +2083,52 @@ async function processTelegramUpdate(update: TelegramUpdate): Promise<void> {
   }
 
   if (await handleIncomingPhotoOrImageDoc(msg.chat.id, msg)) {
+    return;
+  }
+
+  // Allow uploading a .txt / .md document when waiting for a long Global System Prompt
+  const pendingState = pendingInputByChat.get(msg.chat.id);
+  if (
+    pendingState &&
+    pendingState.kind === 'system_prompt' &&
+    Date.now() <= pendingState.expiresAtMs &&
+    msg.document?.file_id &&
+    ((msg.document.mime_type && msg.document.mime_type.startsWith('text/')) ||
+      /\.(txt|md|prompt)$/i.test(msg.document.file_name || ''))
+  ) {
+    clearPendingInput(msg.chat.id);
+    const token = getBotToken();
+    const infoRes = await callTelegramApi('getFile', { file_id: msg.document.file_id });
+    const filePath =
+      infoRes.ok && infoRes.result && typeof infoRes.result === 'object'
+        ? String((infoRes.result as { file_path?: string }).file_path || '')
+        : '';
+    if (token && filePath) {
+      try {
+        const docRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`, {
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (docRes.ok) {
+          const textBody = (await docRes.text()).trim().slice(0, 16000);
+          if (textBody) {
+            updateAdminConfig({ globalSystemPrompt: textBody });
+            recordTelemetryEvent('ADMIN_SYS_PROMPT', `Updated via .txt file (${textBody.length} chars)`);
+            void syncCloudVaultNow();
+            await sendAdminMessage(msg.chat.id, {
+              text: `✅ <b>Global System Prompt Loaded from File &amp; Cloud Backed Up (${textBody.length} chars)!</b>`,
+              reply_markup: buildSystemPromptMenu().reply_markup,
+            });
+            return;
+          }
+        }
+      } catch {
+        // Fallback to error below
+      }
+    }
+    await sendAdminMessage(msg.chat.id, {
+      text: '❌ Could not read that text file. Paste the prompt text directly or send a smaller UTF-8 .txt file.',
+      reply_markup: buildSystemPromptMenu().reply_markup,
+    });
     return;
   }
 
