@@ -3,7 +3,7 @@ export type ThinkingMode = 'standard' | 'high';
 export type TaskMode = 'chat' | 'code' | 'prompt';
 export type ResponseStyle = 'direct' | 'balanced' | 'creative';
 export type PromptCategory = 'General' | 'Engineering' | 'Research' | 'Creative';
-export type WorkspaceTab = 'chat' | 'reasoning' | 'models' | 'library' | 'premium' | 'admin';
+export type WorkspaceTab = 'chat' | 'reasoning' | 'models' | 'library' | 'premium';
 export type AppTheme = 'deep-dark' | 'midnight-indigo';
 
 export const SCHEMA_LIMITS = {

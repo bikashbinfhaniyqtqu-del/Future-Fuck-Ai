@@ -7,7 +7,6 @@ import { apiFetch, setSubscriptionEntitlementToken } from './lib/api';
 import {
   fetchAutoIpPaymentStatus,
   fetchTrustedServerNowMs,
-  isAdminEmail,
 } from './services/paymentService';
 import {
   appendMessageAndTouchThread,
@@ -48,7 +47,6 @@ import { PromptComposer } from './components/PromptComposer';
 import { MessageList } from './components/MessageList';
 import { LibraryView, ModelsView, ReasoningLabView } from './components/WorkspaceViews';
 import { PremiumView } from './components/PremiumView';
-import { AdminDashboardView } from './components/AdminDashboardView';
 import { ShareModal } from './components/ShareModal';
 import { SharedThreadView } from './components/SharedThreadView';
 import {
@@ -376,7 +374,6 @@ function WorkspaceApp() {
     return () => clearInterval(poll);
   }, [syncAutoIpSubscription]);
 
-  const isAdminUser = isAdminEmail(user?.email);
   const isPremiumActive = Boolean(
     (subscription &&
       subscription.status === 'ACTIVE' &&
@@ -426,45 +423,33 @@ function WorkspaceApp() {
     }
   }, [activeMessages.length, streamingText, streamingThought, isStreaming, activeTab]);
 
-  const handleOpenOwnerAdmin = async () => {
-    if (isAdminUser) {
-      setActiveTab('admin');
-      return;
-    }
+  const handleSignIn = async () => {
     setAuthError(null);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      if (isAdminEmail(cred.user?.email)) {
-        setActiveTab('admin');
-      } else {
-        await signOut(auth);
-        setAuthError('Owner Admin access is restricted to the site administrator.');
-      }
+      await signInWithPopup(auth, googleProvider);
+      void syncAutoIpSubscription();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Admin authentication could not be completed.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg);
+      const msg = err instanceof Error ? err.message : 'Sign-in could not be completed.';
+      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+        return;
       }
+      if (msg.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAuthError(
+          `Add "${host}" to Firebase Console -> Authentication -> Settings -> Authorized domains to enable Google Login here.`
+        );
+        return;
+      }
+      setAuthError(msg);
     }
   };
-
-  // Support ?admin=1 direct owner shortcut
-  useEffect(() => {
-    if (typeof window === 'undefined' || authLoading) return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('admin') === '1' && isAdminUser) {
-      setActiveTab('admin');
-    }
-  }, [authLoading, isAdminUser]);
 
   const handleSignOut = async () => {
     try {
       await signOut(auth);
       setActiveThreadId(null);
       setStreamError(null);
-      if (activeTab === 'admin') {
-        setActiveTab('chat');
-      }
+      void syncAutoIpSubscription();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
     }
@@ -1016,8 +1001,8 @@ function WorkspaceApp() {
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         user={user}
         authLoading={authLoading}
-        onSignOut={handleSignOut}
-        isAdmin={isAdminUser}
+        onSignIn={() => void handleSignIn()}
+        onSignOut={() => void handleSignOut()}
         isPremiumActive={isPremiumActive}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -1094,10 +1079,11 @@ function WorkspaceApp() {
           onRenameThread={handleRenameThread}
           onTogglePinThread={handleTogglePinThread}
           onDeleteThread={handleDeleteThread}
-          onOpenOwnerAdmin={() => void handleOpenOwnerAdmin()}
           activeTab={activeTab}
           onSelectTab={setActiveTab}
-          isAdmin={isAdminUser}
+          user={user}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
           theme={theme}
           onChangeTheme={setTheme}
         />
@@ -1210,19 +1196,6 @@ function WorkspaceApp() {
                   onRefreshQuota={() => void syncAutoIpSubscription()}
                   onBackToChat={() => setActiveTab('chat')}
                 />
-              </motion.div>
-            )}
-
-            {activeTab === 'admin' && isAdminUser && (
-              <motion.div
-                key="tab-admin"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18 }}
-                className="flex-1 overflow-y-auto"
-              >
-                <AdminDashboardView user={user} />
               </motion.div>
             )}
 

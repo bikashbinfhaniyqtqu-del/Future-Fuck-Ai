@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, Search, Pin, Trash2, Pencil, Check, X, ShieldCheck, Moon, Sparkles } from 'lucide-react';
+import { User } from 'firebase/auth';
+import { Plus, Search, Pin, Trash2, Pencil, Check, X, Moon, Sparkles, LogIn, LogOut } from 'lucide-react';
 import { AppTheme, ChatThread, WorkspaceTab } from '../types/ai';
 
 interface SidebarProps {
@@ -13,10 +14,11 @@ interface SidebarProps {
   onRenameThread: (threadId: string, newTitle: string) => void;
   onTogglePinThread: (threadId: string, nextPinned: boolean) => void;
   onDeleteThread: (threadId: string) => void;
-  onOpenOwnerAdmin: () => void;
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
-  isAdmin?: boolean;
+  user: User | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
 }
@@ -31,10 +33,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRenameThread,
   onTogglePinThread,
   onDeleteThread,
-  onOpenOwnerAdmin,
   activeTab,
   onSelectTab,
-  isAdmin = false,
+  user,
+  onSignIn,
+  onSignOut,
   theme,
   onChangeTheme,
 }) => {
@@ -195,11 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             {/* Mobile nav shortcuts */}
             <div className="flex md:hidden flex-wrap items-center gap-1 p-3 border-b border-[var(--border-hairline)]">
-              {(
-                (isAdmin
-                  ? ['chat', 'reasoning', 'models', 'library', 'premium', 'admin']
-                  : ['chat', 'reasoning', 'models', 'library', 'premium']) as WorkspaceTab[]
-              ).map((tab) => (
+              {(['chat', 'reasoning', 'models', 'library', 'premium'] as WorkspaceTab[]).map((tab) => (
                 <button
                   key={tab}
                   type="button"
@@ -338,19 +337,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               <div className="px-1 flex items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--text-subtle)] truncate">
-                  Auto-IP · Local History
+                  {user ? `Cloud Sync · ${user.displayName?.split(' ')[0] || 'Signed in'}` : 'Guest · Local History'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenOwnerAdmin();
-                    onCloseMobile();
-                  }}
-                  className="text-[11px] text-[var(--text-subtle)] hover:text-[var(--accent-secondary)] inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
-                >
-                  <ShieldCheck className="w-3 h-3" />
-                  <span>{isAdmin ? 'Admin' : 'Owner'}</span>
-                </button>
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSignOut();
+                      onCloseMobile();
+                    }}
+                    className="text-[11px] text-[var(--text-subtle)] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  >
+                    <LogOut className="w-3 h-3" />
+                    <span>Sign out</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSignIn();
+                      onCloseMobile();
+                    }}
+                    className="text-[11px] text-[var(--accent-secondary)] hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 font-medium"
+                  >
+                    <LogIn className="w-3 h-3" />
+                    <span>Sign in</span>
+                  </button>
+                )}
               </div>
             </div>
           </motion.aside>
