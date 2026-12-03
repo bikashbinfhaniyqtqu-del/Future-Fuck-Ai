@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { SanitizedChatInput } from './security.ts';
@@ -93,7 +94,8 @@ function htmlToReadableText(html: string): string {
 
 export async function fetchPublicUrlContext(
   rawUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  maxChars = 6_500
 ): Promise<{ url: string; content: string; bytes: number } | null> {
   let currentUrl = rawUrl;
 
@@ -110,7 +112,7 @@ export async function fetchPublicUrlContext(
         redirect: 'manual',
         signal: mergedSignal,
         headers: {
-          'User-Agent': 'FutureFuckAI-Agent/2.0 (+https://future-fuck-ai.vercel.app)',
+          'User-Agent': 'FutureFuckAI-Agent/3.0 (+https://future-fuck-ai.vercel.app)',
           Accept: 'text/plain, text/markdown, application/json, text/html;q=0.8',
         },
       });
@@ -139,7 +141,7 @@ export async function fetchPublicUrlContext(
       const reader = res.body.getReader();
       const chunks: Uint8Array[] = [];
       let totalBytes = 0;
-      const MAX_READ_BYTES = 200_000;
+      const MAX_READ_BYTES = 220_000;
 
       while (totalBytes < MAX_READ_BYTES) {
         const { value, done } = await reader.read();
@@ -155,7 +157,7 @@ export async function fetchPublicUrlContext(
 
       return {
         url: safeUrl.toString(),
-        content: cleaned.slice(0, 6_500),
+        content: cleaned.slice(0, maxChars),
         bytes: totalBytes,
       };
     } catch {
@@ -167,7 +169,7 @@ export async function fetchPublicUrlContext(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Live Web Search Tool (DuckDuckGo HTML + Wikipedia Fallback)                */
+/* Live Web Search Tool (DuckDuckGo HTML + HackerNews + Wikipedia Fallbacks)  */
 /* -------------------------------------------------------------------------- */
 
 export interface WebSearchResultItem {
@@ -208,7 +210,7 @@ export async function runLiveWebSearch(
         /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>)?/gi;
 
       let match: RegExpExecArray | null;
-      while ((match = linkRegex.exec(html)) !== null && results.length < 5) {
+      while ((match = linkRegex.exec(html)) !== null && results.length < 6) {
         let href = decodeHtmlEntities(match[1] || '').trim();
         if (href.includes('uddg=')) {
           try {
@@ -222,7 +224,7 @@ export async function runLiveWebSearch(
         const title = decodeHtmlEntities((match[2] || '').replace(/<[^>]+>/g, ' '))
           .replace(/\s+/g, ' ')
           .trim();
-        const snippet = decodeHtmlEntities(((match[3] || match[4] || '')).replace(/<[^>]+>/g, ' '))
+        const snippet = decodeHtmlEntities((match[3] || match[4] || '').replace(/<[^>]+>/g, ' '))
           .replace(/\s+/g, ' ')
           .trim();
 
@@ -236,10 +238,35 @@ export async function runLiveWebSearch(
       }
     }
   } catch {
-    // Fall through to Wikipedia / DDG instant fallback
+    // Fall through to Wikipedia / HackerNews fallback
   }
 
-  // Secondary fallback: Wikipedia OpenSearch JSON API
+  // Secondary fallback: Hacker News Algolia Search (great for dev/tech/AI topics)
+  try {
+    const hnRes = await fetch(
+      `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(cleanQuery)}&hitsPerPage=4`,
+      { signal: mergedSignal }
+    );
+    if (hnRes.ok) {
+      const hnJson = (await hnRes.json()) as {
+        hits?: Array<{ title?: string; url?: string; objectID?: string; points?: number; num_comments?: number }>;
+      };
+      const hnItems = (hnJson.hits || [])
+        .filter((h) => h.title)
+        .map((h) => ({
+          title: h.title || 'HN Discussion',
+          url: h.url || `https://news.ycombinator.com/item?id=${h.objectID || ''}`,
+          snippet: `HackerNews discussion (${h.points ?? 0} pts, ${h.num_comments ?? 0} comments)`,
+        }));
+      if (hnItems.length > 0) {
+        return hnItems;
+      }
+    }
+  } catch {
+    // Fall through to Wikipedia
+  }
+
+  // Tertiary fallback: Wikipedia OpenSearch JSON API
   try {
     const wikiRes = await fetch(
       `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
@@ -247,7 +274,7 @@ export async function runLiveWebSearch(
       )}&limit=4&namespace=0&format=json`,
       {
         signal: mergedSignal,
-        headers: { 'User-Agent': 'FutureFuckAI-Agent/2.0' },
+        headers: { 'User-Agent': 'FutureFuckAI-Agent/3.0' },
       }
     );
     if (wikiRes.ok) {
@@ -274,21 +301,43 @@ export async function runLiveWebSearch(
   return [];
 }
 
+/* -------------------------------------------------------------------------- */
+/* Deep Research Tool (Search + Automatic Parallel Full-Page Extraction)      */
+/* -------------------------------------------------------------------------- */
+
+export async function runDeepSearch(
+  query: string,
+  signal?: AbortSignal
+): Promise<{ hits: WebSearchResultItem[]; pages: Array<{ url: string; content: string }> }> {
+  const hits = await runLiveWebSearch(query, signal);
+  if (hits.length === 0) return { hits: [], pages: [] };
+
+  const topTargets = hits
+    .map((h) => h.url)
+    .filter((u) => /^https?:\/\//i.test(u))
+    .slice(0, 2);
+
+  const fetched = await Promise.all(topTargets.map((u) => fetchPublicUrlContext(u, signal, 4_200)));
+  const pages = fetched
+    .filter((p): p is { url: string; content: string; bytes: number } => p !== null)
+    .map((p) => ({ url: p.url, content: p.content }));
+
+  return { hits, pages };
+}
+
 function shouldAutoWebSearch(prompt: string, taskMode: SanitizedChatInput['taskMode']): boolean {
   const trimmed = prompt.trim();
   if (trimmed.length < 6) return false;
-  if (/https?:\/\/[^\s]+/i.test(trimmed)) return false; // URL fetch handles explicit URLs
+  if (/https?:\/\/[^\s]+/i.test(trimmed)) return false;
 
-  // Explicit web/live search triggers
   if (
-    /\b(search\s+(online|web|google|internet|for)|web\s*search|look\s*up|latest|newest|current|today|2025|2026|2027|release\s+notes|changelog|breaking\s+news|live\s+price|stock\s+price|crypto\s+price|weather\s+in|who\s+won|recent\s+|aaj\s+ka|taza\s+khabar|online\s+dhund|search\s+kar|internet\s+pe)\b/i.test(
+    /\b(search\s+(online|web|google|internet|for)|deep\s+research|web\s*search|look\s*up|latest|newest|current|today|2025|2026|2027|release\s+notes|changelog|breaking\s+news|live\s+price|stock\s+price|crypto\s+price|weather\s+in|who\s+won|recent\s+|aaj\s+ka|taza\s+khabar|online\s+dhund|search\s+kar|internet\s+pe)\b/i.test(
       trimmed
     )
   ) {
     return true;
   }
 
-  // For coding tasks mentioning specific recent versions or unknown error codes
   if (
     taskMode === 'code' &&
     /\b(latest\s+version|deprecated|migration\s+guide|v\d+\.\d+|CVE-\d{4}-\d+)\b/i.test(trimmed)
@@ -299,17 +348,160 @@ function shouldAutoWebSearch(prompt: string, taskMode: SanitizedChatInput['taskM
   return false;
 }
 
+function shouldAutoDeepResearch(prompt: string): boolean {
+  return /\b(deep\s+research|full\s+research|investigate|compare\s+in\s+detail|complete\s+audit|detailed\s+report|verify\s+sources|sources\s+ke\s+sath)\b/i.test(
+    prompt
+  );
+}
+
 function extractSearchQuery(prompt: string): string {
   return prompt
-    .replace(/^(please\s+|bhai\s+|bro\s+|can\s+you\s+|search\s+(the\s+)?web\s+(for\s+)?|look\s*up\s+|google\s+)/i, '')
+    .replace(
+      /^(please\s+|bhai\s+|bro\s+|can\s+you\s+|deep\s+research\s+|search\s+(the\s+)?web\s+(for\s+)?|look\s*up\s+|google\s+)/i,
+      ''
+    )
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 160);
 }
 
 /* -------------------------------------------------------------------------- */
-/* Live Package & GitHub Repo Inspector (npm / PyPI / GitHub API)             */
+/* Security / Recon / Registry Tools (CVE, DNS, StackOverflow, Packages)      */
 /* -------------------------------------------------------------------------- */
+
+export async function lookupCveRecord(cveId: string, signal?: AbortSignal): Promise<string | null> {
+  const cleanId = cveId.trim().toUpperCase();
+  if (!/^CVE-\d{4}-\d{4,7}$/.test(cleanId)) return null;
+
+  const timeout = AbortSignal.timeout(4_500);
+  const mergedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+
+  try {
+    const res = await fetch(`https://cve.circl.lu/api/cve/${cleanId}`, {
+      signal: mergedSignal,
+      headers: { Accept: 'application/json', 'User-Agent': 'FutureFuckAI-Agent/3.0' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      id?: string;
+      cvss?: number;
+      summary?: string;
+      Published?: string;
+      references?: string[];
+      cveMetadata?: { cveId?: string };
+      containers?: {
+        cna?: {
+          descriptions?: Array<{ value?: string }>;
+          metrics?: Array<{ cvssV3_1?: { baseScore?: number; baseSeverity?: string } }>;
+        };
+      };
+    };
+
+    const summary =
+      data.summary ||
+      data.containers?.cna?.descriptions?.[0]?.value ||
+      'No detailed description published.';
+    const cvssScore =
+      data.cvss ??
+      data.containers?.cna?.metrics?.[0]?.cvssV3_1?.baseScore ??
+      'N/A';
+    const severity = data.containers?.cna?.metrics?.[0]?.cvssV3_1?.baseSeverity || '';
+    const refs = (data.references || []).slice(0, 3).join(', ');
+
+    return `${cleanId} (CVSS: ${cvssScore}${severity ? ` ${severity}` : ''}) — ${summary.slice(0, 900)}${refs ? ` | Refs: ${refs}` : ''}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function lookupDnsRecords(domain: string): Promise<string | null> {
+  const cleanDomain = domain
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split('/')[0]
+    .split(':')[0];
+
+  if (
+    !cleanDomain ||
+    cleanDomain === 'localhost' ||
+    cleanDomain.endsWith('.local') ||
+    cleanDomain.endsWith('.internal') ||
+    !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(cleanDomain)
+  ) {
+    return null;
+  }
+
+  try {
+    const [a4, mx, txt] = await Promise.all([
+      dns.resolve4(cleanDomain).catch(() => [] as string[]),
+      dns.resolveMx(cleanDomain).catch(() => [] as Array<{ exchange: string; priority: number }>),
+      dns.resolveTxt(cleanDomain).catch(() => [] as string[][]),
+    ]);
+
+    if (a4.length === 0 && mx.length === 0 && txt.length === 0) return null;
+
+    const parts: string[] = [];
+    if (a4.length > 0) parts.push(`A: ${a4.slice(0, 5).join(', ')}`);
+    if (mx.length > 0) {
+      parts.push(
+        `MX: ${mx
+          .slice(0, 4)
+          .map((m) => `${m.priority} ${m.exchange}`)
+          .join(', ')}`
+      );
+    }
+    if (txt.length > 0) {
+      parts.push(
+        `TXT: ${txt
+          .slice(0, 4)
+          .map((row) => row.join('').slice(0, 120))
+          .join(' | ')}`
+      );
+    }
+    return `DNS(${cleanDomain}) -> ${parts.join(' ; ')}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function searchStackOverflow(query: string, signal?: AbortSignal): Promise<string | null> {
+  const cleanQuery = query.trim().slice(0, 180);
+  if (!cleanQuery) return null;
+  const timeout = AbortSignal.timeout(4_500);
+  const mergedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+
+  try {
+    const res = await fetch(
+      `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(
+        cleanQuery
+      )}&site=stackoverflow&pagesize=4`,
+      { signal: mergedSignal }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      items?: Array<{
+        title?: string;
+        link?: string;
+        score?: number;
+        is_answered?: boolean;
+        tags?: string[];
+      }>;
+    };
+    const items = json.items || [];
+    if (items.length === 0) return null;
+    return items
+      .map(
+        (it, idx) =>
+          `${idx + 1}. ${decodeHtmlEntities(it.title || 'Question')} [score: ${it.score ?? 0}, answered: ${Boolean(
+            it.is_answered
+          )}, tags: ${(it.tags || []).slice(0, 4).join(', ')}]\n   URL: ${it.link || ''}`
+      )
+      .join('\n');
+  } catch {
+    return null;
+  }
+}
 
 export async function lookupPackageMetadata(
   ecosystem: 'npm' | 'pypi' | 'github',
@@ -336,10 +528,11 @@ export async function lookupPackageMetadata(
         description?: string;
         homepage?: string;
         dependencies?: Record<string, string>;
-        peerDependencies?: Record<string, string>;
       };
-      const deps = Object.keys(pkg.dependencies || {}).slice(0, 10).join(', ');
-      return `npm:${pkg.name || cleanId}@${pkg.version || 'unknown'} — ${pkg.description || 'No description'}${deps ? ` | Deps: ${deps}` : ''}${pkg.homepage ? ` | Home: ${pkg.homepage}` : ''}`;
+      const deps = Object.keys(pkg.dependencies || {}).slice(0, 12).join(', ');
+      return `npm:${pkg.name || cleanId}@${pkg.version || 'unknown'} — ${pkg.description || 'No description'}${
+        deps ? ` | Deps: ${deps}` : ''
+      }${pkg.homepage ? ` | Home: ${pkg.homepage}` : ''}`;
     }
 
     if (ecosystem === 'pypi') {
@@ -354,28 +547,45 @@ export async function lookupPackageMetadata(
       };
       const info = data.info;
       if (!info) return null;
-      return `pypi:${info.name || cleanId}==${info.version || 'unknown'} — ${info.summary || 'No summary'}${info.requires_python ? ` | Python: ${info.requires_python}` : ''}`;
+      return `pypi:${info.name || cleanId}==${info.version || 'unknown'} — ${info.summary || 'No summary'}${
+        info.requires_python ? ` | Python: ${info.requires_python}` : ''
+      }`;
     }
 
     if (ecosystem === 'github') {
       if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(cleanId)) return null;
-      const res = await fetch(`https://api.github.com/repos/${cleanId}`, {
-        signal: mergedSignal,
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'FutureFuckAI-Agent/2.0',
-        },
-      });
-      if (!res.ok) return null;
-      const repo = (await res.json()) as {
+      const [repoRes, relRes] = await Promise.all([
+        fetch(`https://api.github.com/repos/${cleanId}`, {
+          signal: mergedSignal,
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'FutureFuckAI-Agent/3.0',
+          },
+        }),
+        fetch(`https://api.github.com/repos/${cleanId}/releases/latest`, {
+          signal: mergedSignal,
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'FutureFuckAI-Agent/3.0',
+          },
+        }).catch(() => null),
+      ]);
+      if (!repoRes.ok) return null;
+      const repo = (await repoRes.json()) as {
         full_name?: string;
         description?: string;
         stargazers_count?: number;
         language?: string;
         default_branch?: string;
-        topics?: string[];
       };
-      return `github:${repo.full_name || cleanId} (★ ${repo.stargazers_count ?? 0}, ${repo.language || 'multi'}) — ${repo.description || 'No description'} | Default branch: ${repo.default_branch || 'main'}`;
+      let releaseTag = '';
+      if (relRes && relRes.ok) {
+        const rel = (await relRes.json().catch(() => null)) as { tag_name?: string } | null;
+        if (rel?.tag_name) releaseTag = ` | Latest release: ${rel.tag_name}`;
+      }
+      return `github:${repo.full_name || cleanId} (★ ${repo.stargazers_count ?? 0}, ${
+        repo.language || 'multi'
+      }) — ${repo.description || 'No description'} | Branch: ${repo.default_branch || 'main'}${releaseTag}`;
     }
   } catch {
     return null;
@@ -397,20 +607,17 @@ async function detectAndLookupPackages(
     tasks.push({ ecosystem, id });
   };
 
-  // Detect GitHub repo URLs
   for (const m of prompt.matchAll(/github\.com\/([a-z0-9_.-]+\/[a-z0-9_.-]+)/gi)) {
     const cleaned = m[1].replace(/\.git$/i, '').replace(/\/+$/, '');
     pushTask('github', cleaned);
   }
 
-  // Detect npm install / npm package mentions
   for (const m of prompt.matchAll(
     /\b(?:npm\s+(?:i|install|add)|pnpm\s+add|yarn\s+add|bun\s+add)\s+((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)/gi
   )) {
     pushTask('npm', m[1]);
   }
 
-  // Detect pip install mentions
   for (const m of prompt.matchAll(/\bpip3?\s+install\s+([a-z0-9][a-z0-9._-]{1,50})/gi)) {
     pushTask('pypi', m[1]);
   }
@@ -428,7 +635,7 @@ async function detectAndLookupPackages(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Safe Deterministic Precision Math Evaluator (No eval / Function)           */
+/* Safe Deterministic Precision Math & Crypto Utility Evaluator               */
 /* -------------------------------------------------------------------------- */
 
 function evaluateSafeArithmetic(expr: string): number | null {
@@ -522,8 +729,16 @@ function extractMathQueryResult(prompt: string): { expression: string; result: s
   };
 }
 
+function computeDigestUtility(arg: string): string {
+  const trimmed = arg.trim();
+  const sha256 = createHash('sha256').update(trimmed).digest('hex');
+  const sha512 = createHash('sha512').update(trimmed).digest('hex');
+  const b64 = Buffer.from(trimmed, 'utf8').toString('base64');
+  return `SHA256=${sha256} | SHA512=${sha512.slice(0, 64)}... | Base64=${b64}`;
+}
+
 /* -------------------------------------------------------------------------- */
-/* Dynamic On-Demand Agent Tool Executor (ReAct Multi-Step Loop)              */
+/* Dynamic On-Demand Agent Tool Executor (Multi-Hop ReAct Loop)               */
 /* -------------------------------------------------------------------------- */
 
 export async function executeDynamicAgentTool(
@@ -546,6 +761,26 @@ export async function executeDynamicAgentTool(
       ok: true,
       label: `web_search("${arg}")`,
       output: `[Agent Tool Output — web_search("${arg}")]:\n${formatted}`,
+    };
+  }
+
+  if (tool === 'deep_search' || tool === 'research') {
+    const { hits, pages } = await runDeepSearch(arg, signal);
+    if (hits.length === 0) {
+      return { ok: false, label: `deep_search("${arg}")`, output: 'No live search results found.' };
+    }
+    const hitLines = hits
+      .map((r, i) => `${i + 1}. ${r.title}\n   URL: ${r.url}\n   Snippet: ${r.snippet || 'N/A'}`)
+      .join('\n');
+    const pageBlocks = pages
+      .map((p) => `[Extracted Page: ${p.url}]\n\`\`\`text\n${p.content}\n\`\`\``)
+      .join('\n\n');
+    return {
+      ok: true,
+      label: `deep_search("${arg}")`,
+      output: `[Agent Tool Output — deep_search("${arg}")]:\n${hitLines}${
+        pageBlocks ? `\n\n${pageBlocks}` : ''
+      }`,
     };
   }
 
@@ -578,6 +813,62 @@ export async function executeDynamicAgentTool(
       ok: true,
       label: `${tool}("${arg}")`,
       output: `[Agent Tool Output — ${tool}_lookup]: ${summary}`,
+    };
+  }
+
+  if (tool === 'cve') {
+    const cveSummary = await lookupCveRecord(arg, signal);
+    if (!cveSummary) {
+      return {
+        ok: false,
+        label: `cve("${arg}")`,
+        output: `No CVE data returned for "${arg}". Verify CVE-YYYY-NNNN format.`,
+      };
+    }
+    return {
+      ok: true,
+      label: `cve("${arg}")`,
+      output: `[Agent Tool Output — cve_lookup]: ${cveSummary}`,
+    };
+  }
+
+  if (tool === 'dns') {
+    const dnsSummary = await lookupDnsRecords(arg);
+    if (!dnsSummary) {
+      return {
+        ok: false,
+        label: `dns("${arg}")`,
+        output: `No public DNS records returned for "${arg}".`,
+      };
+    }
+    return {
+      ok: true,
+      label: `dns("${arg}")`,
+      output: `[Agent Tool Output — dns_lookup]: ${dnsSummary}`,
+    };
+  }
+
+  if (tool === 'so' || tool === 'stackoverflow') {
+    const soSummary = await searchStackOverflow(arg, signal);
+    if (!soSummary) {
+      return {
+        ok: false,
+        label: `stackoverflow("${arg}")`,
+        output: `No StackOverflow threads matched "${arg}".`,
+      };
+    }
+    return {
+      ok: true,
+      label: `stackoverflow("${arg}")`,
+      output: `[Agent Tool Output — stackoverflow("${arg}")]:\n${soSummary}`,
+    };
+  }
+
+  if (tool === 'hash' || tool === 'digest') {
+    return {
+      ok: true,
+      label: `hash("${arg.slice(0, 24)}")`,
+      output: `[Agent Tool Output — crypto_hash]: ${computeDigestUtility(arg)}`,
     };
   }
 
@@ -616,23 +907,27 @@ export async function runAgenticPreExecution(
     input.thinkingMode === 'high' ||
     input.taskMode === 'code' ||
     input.taskMode === 'prompt' ||
-    latestUserMsg.length > 180;
+    latestUserMsg.length > 160;
 
   const toolSections: string[] = [];
 
   if (isComplexTask) {
     onThought?.(
-      `▸ [Agent Planner] Mode: ${input.taskMode.toUpperCase()} (${input.thinkingMode.toUpperCase()}) · Active System Rules + Tool Grounding + Verification.\n`
+      `▸ [Agent Phase 1 — Strategy] Mode: ${input.taskMode.toUpperCase()} (${input.thinkingMode.toUpperCase()}) · Multi-Hop ReAct Tools + System Rule Lock Active.\n`
     );
   }
 
-  // Run autonomous pre-execution tools in parallel for minimum latency
   const rawUrls = latestUserMsg.match(/https?:\/\/[^\s<>)"'`]+/gi) || [];
   const uniqueUrls = [...new Set(rawUrls)].slice(0, 3);
+  const cveIds = [...new Set((latestUserMsg.match(/\bCVE-\d{4}-\d{4,7}\b/gi) || []).map((c) => c.toUpperCase()))].slice(
+    0,
+    2
+  );
   const runSearch = shouldAutoWebSearch(latestUserMsg, input.taskMode);
+  const runDeep = runSearch && shouldAutoDeepResearch(latestUserMsg);
   const searchQuery = runSearch ? extractSearchQuery(latestUserMsg) : '';
 
-  const [fetchedUrls, searchHits, pkgInfos] = await Promise.all([
+  const [fetchedUrls, deepOrSearch, pkgInfos, cveResults] = await Promise.all([
     uniqueUrls.length > 0
       ? (async () => {
           onThought?.(`▸ [Agent Tool: web_fetch] Inspecting ${uniqueUrls.length} live URL(s)...\n`);
@@ -641,11 +936,25 @@ export async function runAgenticPreExecution(
       : Promise.resolve([]),
     runSearch && searchQuery
       ? (async () => {
-          onThought?.(`▸ [Agent Tool: web_search] Searching live web for "${searchQuery}"...\n`);
-          return runLiveWebSearch(searchQuery, signal);
+          onThought?.(
+            runDeep
+              ? `▸ [Agent Tool: deep_search] Running live search + full-page extraction for "${searchQuery}"...\n`
+              : `▸ [Agent Tool: web_search] Searching live web for "${searchQuery}"...\n`
+          );
+          if (runDeep) {
+            return runDeepSearch(searchQuery, signal);
+          }
+          const hits = await runLiveWebSearch(searchQuery, signal);
+          return { hits, pages: [] as Array<{ url: string; content: string }> };
+        })()
+      : Promise.resolve({ hits: [] as WebSearchResultItem[], pages: [] as Array<{ url: string; content: string }> }),
+    detectAndLookupPackages(latestUserMsg, signal),
+    cveIds.length > 0
+      ? (async () => {
+          onThought?.(`▸ [Agent Tool: cve_lookup] Fetching official CVE records for ${cveIds.join(', ')}...\n`);
+          return Promise.all(cveIds.map((id) => lookupCveRecord(id, signal)));
         })()
       : Promise.resolve([]),
-    detectAndLookupPackages(latestUserMsg, signal),
   ]);
 
   for (const item of fetchedUrls) {
@@ -661,12 +970,23 @@ export async function runAgenticPreExecution(
     }
   }
 
-  if (searchHits.length > 0) {
-    onThought?.(`▸ [Agent Tool: web_search] Grounded ${searchHits.length} live web results.\n`);
-    const formatted = searchHits
+  if (deepOrSearch.hits.length > 0) {
+    onThought?.(
+      `▸ [Agent Tool: ${runDeep ? 'deep_search' : 'web_search'}] Grounded ${deepOrSearch.hits.length} results${
+        deepOrSearch.pages.length > 0 ? ` + ${deepOrSearch.pages.length} full pages` : ''
+      }.\n`
+    );
+    const formatted = deepOrSearch.hits
       .map((r, i) => `${i + 1}. ${r.title}\n   URL: ${r.url}\n   Snippet: ${r.snippet || 'N/A'}`)
       .join('\n');
-    toolSections.push(`[Agent Tool Output — web_search("${searchQuery}")]:\n${formatted}`);
+    const pagesBlock = deepOrSearch.pages
+      .map((p) => `[Extracted Page: ${p.url}]\n\`\`\`text\n${p.content}\n\`\`\``)
+      .join('\n\n');
+    toolSections.push(
+      `[Agent Tool Output — ${runDeep ? 'deep_search' : 'web_search'}("${searchQuery}")]:\n${formatted}${
+        pagesBlock ? `\n\n${pagesBlock}` : ''
+      }`
+    );
   }
 
   if (pkgInfos.length > 0) {
@@ -680,7 +1000,11 @@ export async function runAgenticPreExecution(
     );
   }
 
-  // Deterministic Precision Math Verification
+  const validCves = cveResults.filter((c): c is string => Boolean(c));
+  if (validCves.length > 0) {
+    toolSections.push(`[Agent Tool Output — CVE Vulnerability Records]:\n${validCves.join('\n')}`);
+  }
+
   const mathCheck = extractMathQueryResult(latestUserMsg);
   if (mathCheck) {
     onThought?.(
@@ -691,8 +1015,7 @@ export async function runAgenticPreExecution(
     );
   }
 
-  // Add current UTC timestamp anchor so time-sensitive reasoning never hallucinates stale years
-  if (isComplexTask || runSearch) {
+  if (isComplexTask || runSearch || cveIds.length > 0) {
     toolSections.push(`[Agent Runtime Context]: Current UTC Date/Time is ${new Date().toUTCString()}.`);
   }
 
